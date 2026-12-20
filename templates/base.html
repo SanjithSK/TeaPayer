@@ -1,114 +1,148 @@
 {% load static %}
-<!DOCTYPE html>
-<html lang="en" class="h-full" x-data="themeManager()" :class="{ 'dark': dark }">
+<!doctype html>
+<html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{% block title %}ChaiRound — Whose round is it?{% endblock %}</title>
-  <link rel="icon" type="image/svg+xml" href="{% static 'favicon.svg' %}" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&family=Shrikhand&display=swap" rel="stylesheet" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="csrf-token" content="{{ csrf_token }}" />
+  <title>{% block title %}ChaiRound · Whose round is it?{% endblock %}</title>
+  <link rel="icon" href="{% static 'favicon.svg' %}" type="image/svg+xml" />
+  <link rel="stylesheet" href="{% static 'css/app.css' %}" />
   <script>
-    (function () {
-      const saved = localStorage.getItem('chairound_theme');
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      if (saved === 'dark' || (!saved && prefersDark)) {
-        document.documentElement.classList.add('dark');
-      }
+    (function(){
+      var t = localStorage.getItem('chairound_theme') || 'system';
+      var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      if (dark) document.documentElement.classList.add('dark');
     })();
   </script>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>tailwind.config = { darkMode: 'class' };</script>
-  <link rel="stylesheet" href="{% static 'css/retro.css' %}" />
-  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
-  <style>[x-cloak] { display: none !important; }</style>
   {% block extra_head %}{% endblock %}
 </head>
-<body class="min-h-full antialiased">
-  <div class="retro-bg-overlay" aria-hidden="true"></div>
+<body class="retro-body" x-data="headerControls">
+  <!-- Inline SVG icon sprite -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="icon-coffee" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></symbol>
+    <symbol id="icon-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></symbol>
+    <symbol id="icon-turns" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="icon-dues" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></symbol>
+    <symbol id="icon-more" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="icon-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></symbol>
+    <symbol id="icon-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+    <symbol id="icon-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="icon-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="icon-monitor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></symbol>
+    <symbol id="icon-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></symbol>
+    <symbol id="icon-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+    <symbol id="icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+  </svg>
 
-  <div class="relative z-10 min-h-screen flex flex-col">
-    <header class="w-full max-w-4xl mx-auto px-4 pt-4 pb-2 sm:px-6 flex flex-wrap items-center justify-between gap-3">
-      <a href="{% url 'tea:home' %}" class="inline-flex items-center gap-3 min-h-[44px] rounded-xl px-1">
-        <span
-          class="w-11 h-11 rounded-2xl flex items-center justify-center border-[3px] border-[var(--border-color)] shadow-[3px_3px_0_var(--shadow-color)] shrink-0"
-          style="background-color: var(--mustard);"
-        >
-          <span class="text-2xl leading-none" aria-hidden="true">☕</span>
-        </span>
-        <div>
-          <span class="font-display text-2xl sm:text-3xl leading-none block" style="color: var(--text-main);">
-            ChaiRound
-          </span>
-          <span class="text-sm font-medium block" style="color: var(--text-muted);">
-            Whose round is it?
-          </span>
-        </div>
-      </a>
-
-      <div class="flex flex-wrap items-center gap-2">
-        {% block header_right %}{% endblock %}
-        {% if request.user.is_authenticated %}
-          <a href="{% url 'accounts:profile' %}" class="retro-btn retro-btn-cream px-3.5 py-2">
-            Profile
-          </a>
-          <form method="post" action="{% url 'accounts:logout' %}">
-            {% csrf_token %}
-            <button type="submit" class="retro-btn retro-btn-cream px-3.5 py-2">
-              Logout
-            </button>
-          </form>
-        {% else %}
-          <a href="{% url 'accounts:login' %}" class="retro-btn retro-btn-mustard px-4 py-2">
-            Sign in
-          </a>
-        {% endif %}
-        <button
-          type="button"
-          @click="toggle()"
-          class="retro-btn retro-btn-cream px-3.5 py-2"
-          :aria-label="dark ? 'Switch to light mode' : 'Switch to dark mode'"
-        >
-          <span x-show="!dark" aria-hidden="true">🌙</span>
-          <span x-show="dark" x-cloak aria-hidden="true">☀️</span>
-          <span class="text-base" x-text="dark ? 'Light' : 'Dark'"></span>
-        </button>
-      </div>
-    </header>
-
-    <main class="flex-1 w-full max-w-4xl mx-auto px-4 pb-10 pt-3 sm:px-6">
-      {% block content %}{% endblock %}
-    </main>
-
-    <footer class="mt-auto">
-      <svg viewBox="0 0 1200 32" preserveAspectRatio="none" class="w-full h-4 block" aria-hidden="true">
-        <path d="M0,16 Q75,0 150,16 T300,16 T450,16 T600,16 T750,16 T900,16 T1050,16 T1200,16 L1200,32 L0,32 Z" fill="var(--surface-card)" stroke="var(--border-color)" stroke-width="3"/>
-      </svg>
-      <div class="py-3 px-4 text-center text-sm font-medium space-y-1" style="background-color: var(--surface-card); color: var(--text-muted);">
-        <div>
-          ChaiRound Tea Stall · Whose round is it? ·
-          <a href="{% url 'privacy' %}" class="underline font-semibold" style="color: var(--text-main);">Privacy</a>
-        </div>
-        <div class="text-sm">
-          Uses a first-party cookie for anonymous usage stats. No raw IPs are stored.
-        </div>
-      </div>
-    </footer>
+  <div class="offline-banner" x-show="!online" x-cloak role="alert">
+    You are offline. Changes will retry when reconnected.
   </div>
 
-  <script>
-    function themeManager() {
-      return {
-        dark: document.documentElement.classList.contains('dark'),
-        toggle() {
-          this.dark = !this.dark;
-          localStorage.setItem('chairound_theme', this.dark ? 'dark' : 'light');
-        },
-      };
-    }
-  </script>
-  {% block extra_scripts %}{% endblock %}
+  <header class="container-narrow site-header">
+    <a href="/" class="brand-link">
+      <span class="brand-badge">
+        <svg width="22" height="22"><use href="#icon-coffee"/></svg>
+      </span>
+      <span>
+        <span class="font-display brand-title">ChaiRound</span>
+        <span class="brand-sub">Whose round is it?</span>
+      </span>
+    </a>
+
+    {% if request.user.is_authenticated %}
+    <div class="header-actions">
+      {% if user_groups|length > 1 %}
+      <select aria-label="Switch group" class="retro-input" style="width:auto;max-width:140px;min-height:40px;padding:0.25rem 0.5rem;font-size:0.875rem"
+              onchange="if(this.value) window.location.href='/groups/' + this.value + '/'">
+        <option value="">Groups…</option>
+        {% for g in user_groups %}
+          <option value="{{ g.code }}" {% if group and group.code == g.code %}selected{% endif %}>{{ g.name }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+
+      <div class="menu-dropdown-wrap" @click.outside="menuOpen = false">
+        <button type="button" class="avatar-btn" aria-label="Account menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
+          {{ request.user.email|default:request.user.username|slice:":1"|upper }}
+        </button>
+
+        <div class="retro-card menu-dropdown" x-show="menuOpen" x-cloak>
+          <div class="text-xs font-bold muted" style="padding:0.35rem 0.75rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            {{ request.user.email|default:request.user.username }}
+          </div>
+          <a href="/profile/" class="menu-item">
+            <svg width="16" height="16"><use href="#icon-user"/></svg> Profile
+          </a>
+          {% if request.user.is_superuser %}
+          <a href="/{{ dashboard_prefix|default:'dashboard' }}/" class="menu-item">
+            <svg width="16" height="16"><use href="#icon-shield"/></svg> Superadmin
+          </a>
+          {% endif %}
+          <div style="border-top:1px solid rgba(0,0,0,0.12);margin:0.25rem 0;padding-top:0.25rem">
+            <div class="text-xs font-bold muted" style="padding:0.15rem 0.5rem">Theme</div>
+            <div class="theme-grid">
+              <button type="button" class="theme-opt" :class="theme === 'light' && 'active'" @click="setTheme('light')">
+                <svg width="14" height="14"><use href="#icon-sun"/></svg> Light
+              </button>
+              <button type="button" class="theme-opt" :class="theme === 'dark' && 'active'" @click="setTheme('dark')">
+                <svg width="14" height="14"><use href="#icon-moon"/></svg> Dark
+              </button>
+              <button type="button" class="theme-opt" :class="theme === 'system' && 'active'" @click="setTheme('system')">
+                <svg width="14" height="14"><use href="#icon-monitor"/></svg> Auto
+              </button>
+            </div>
+          </div>
+          <button type="button" class="menu-item" style="color:var(--tomato)" @click="window.chaiLogout()">
+            <svg width="16" height="16"><use href="#icon-logout"/></svg> Logout
+          </button>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+  </header>
+
+  <main class="container-narrow main-content">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    ChaiRound · Whose round is it? · <a href="/privacy/" class="underline">Privacy</a>
+  </footer>
+
+  <!-- Global toast stack -->
+  <div class="toast-stack" x-data="toastManager" aria-live="polite">
+    <template x-for="t in toasts" :key="t.id">
+      <div class="toast-item" role="status"
+           :style="{ backgroundColor: t.type === 'error' ? '#B83A27' : (t.type === 'success' ? '#1F6662' : '#F2B33D'), color: t.type === 'info' ? '#2B1A10' : '#FFF8E7' }">
+        <span x-text="t.message"></span>
+        <button type="button" x-show="t.actionLabel" @click="runAction(t)"
+                style="background:transparent;border:0;color:inherit;text-decoration:underline;font-weight:700;cursor:pointer"
+                x-text="t.actionLabel"></button>
+      </div>
+    </template>
+  </div>
+
+  <!-- Global confirm dialog -->
+  <div class="modal-backdrop" x-data="confirmManager" x-show="open" x-cloak @keydown.escape.window="if(open) cancel()" role="dialog" aria-modal="true">
+    <div class="retro-card modal-panel stack">
+      <h3 class="text-xl font-bold" style="margin:0" x-text="title"></h3>
+      <p class="muted" style="margin:0" x-text="description"></p>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" x-ref="cancelBtn" class="retro-btn retro-btn-sm" @click="cancel()">Cancel</button>
+        <button type="button" class="retro-btn retro-btn-sm" :class="destructive ? 'retro-btn-danger' : 'retro-btn-teal'" @click="confirm()" x-text="confirmLabel"></button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="{% static 'js/app.js' %}"></script>
+  {% block page_scripts %}{% endblock %}
+  <script defer src="{% static 'vendor/alpine.min.js' %}"></script>
 </body>
 </html>

@@ -1,75 +1,47 @@
 {% extends "base.html" %}
-
-{% block title %}Fairness — {{ group.name }} — ChaiRound{% endblock %}
+{% load static %}
+{% block title %}Turn order · {{ group.name }} · ChaiRound{% endblock %}
 
 {% block content %}
-<div class="mt-2 space-y-5">
-  {% include "tea/_group_nav.html" with nav="fairness" %}
+{% include "tea/_group_nav.html" with active_tab="turns" %}
+{{ initial_state|json_script:"page-state" }}
 
-  <section class="retro-card p-5 sm:p-6 space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h1 class="font-display text-3xl">Loop #{{ cycle.number }}</h1>
-      <span class="retro-badge" style="background-color: var(--mustard); color: #2B1A10;">Current rotation</span>
+<div class="stack" x-data="turnsPage">
+  <section class="retro-card stack-sm">
+    <div class="row-between">
+      <h1 class="font-display text-3xl" style="margin:0" x-text="'Turn order · Round #' + cycleNumber"></h1>
+      <button type="button" aria-label="How turn order works" @click="showHelp = !showHelp" class="stepper-btn">
+        <svg width="18" height="18"><use href="#icon-help"/></svg>
+      </button>
     </div>
-
-    <div class="space-y-2.5">
-      {% for cm in cycle_entries %}
-      <div class="retro-ticket p-3.5 flex flex-wrap items-center justify-between gap-3">
+    <div class="retro-ticket text-sm" x-show="showHelp" x-cloak style="background:var(--surface-alt)">
+      Everyone who orders pays once per round before a new round starts. If someone misses a whole round, they get an extra turn the next time they join.
+    </div>
+    <template x-for="e in entries" :key="e.member_id">
+      <div class="retro-ticket row-between">
         <div>
-          <span class="text-lg font-bold">{{ cm.member.display_name }}</span>
-          <div class="text-sm" style="color: var(--text-muted);">
-            Catch-up turns: <strong>{{ cm.member.catchup_turns }}</strong>
-            {% if cm.member.priority_flag %} · <span class="font-bold">Priority flag</span>{% endif %}
-            {% if cm.excused %} · <span class="font-bold">Excused</span>{% endif %}
-          </div>
+          <div class="font-bold text-lg" x-text="e.name"></div>
+          <div class="text-sm muted" x-show="e.catchup_turns > 0 || e.priority_flag"
+               x-text="(e.catchup_turns > 0 ? e.catchup_turns + ' extra turn(s) because you missed a round' : '') + (e.priority_flag ? ' · Priority next' : '')"></div>
         </div>
-
-        <div class="flex items-center gap-2">
-          {% if cm.paid_poll %}
-            <span class="retro-badge" style="background-color: var(--teal); color: #FFF8E7;">Paid ({{ cm.paid_poll.date }})</span>
-          {% elif cm.excused %}
-            <span class="retro-badge" style="background-color: var(--dusty-pink); color: #2B1A10;">Excused</span>
-          {% else %}
-            <span class="retro-badge" style="background-color: var(--surface-alt);">Pending</span>
-          {% endif %}
-        </div>
-
-        {% if is_admin %}
-        <form method="post" class="w-full pt-2 border-t border-dashed border-[var(--border-color)] flex flex-wrap items-center gap-2 text-sm">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="update_member_flags" />
-          <input type="hidden" name="member_id" value="{{ cm.member.id }}" />
-          <label class="inline-flex items-center gap-1">Catch-up: <input type="number" name="catchup_turns" value="{{ cm.member.catchup_turns }}" min="0" max="20" class="retro-input w-16 px-2 py-1 min-h-[40px]" /></label>
-          <label class="inline-flex items-center gap-1"><input type="checkbox" name="priority_flag" {% if cm.member.priority_flag %}checked{% endif %} /> Priority</label>
-          <label class="inline-flex items-center gap-1"><input type="checkbox" name="excused" {% if cm.excused %}checked{% endif %} /> Excused</label>
-          <input type="text" name="reason" placeholder="Reason" class="retro-input flex-1 min-w-[120px] px-2.5 py-1 min-h-[40px]" />
-          <button type="submit" class="retro-btn retro-btn-cream px-3 py-1 min-h-[40px] text-sm">Save</button>
-        </form>
-        {% endif %}
+        <span class="pill" :style="{ backgroundColor: e.paid ? 'var(--teal)' : 'var(--surface-card)', color: e.paid ? '#FFF8E7' : 'var(--text-main)' }"
+              x-text="e.paid ? 'Paid (' + e.paid_date + ')' : (e.excused ? 'Excused' : 'Waiting')"></span>
       </div>
-      {% endfor %}
-    </div>
+    </template>
   </section>
 
-  <section class="retro-card p-5 sm:p-6 space-y-3">
-    <h2 class="text-xl font-bold">All-time totals</h2>
-    <ul class="space-y-2 text-base">
-      {% for m in all_time_stats %}
-      <li class="flex justify-between border-b border-dashed border-[var(--border-color)] pb-1.5">
-        <span class="font-semibold">{{ m.display_name }}</span>
-        <span>Paid <strong>{{ m.times_paid }}</strong> times · Fronted <strong>Rs.{{ m.total_fronted|default:"0.00" }}</strong></span>
-      </li>
-      {% endfor %}
-    </ul>
-  </section>
-
-  <section class="retro-card p-5 sm:p-6 space-y-2">
-    <h2 class="text-xl font-bold">How fairness works</h2>
-    <ul class="list-disc pl-5 space-y-1.5 text-base prose-limit" style="color: var(--text-muted);">
-      <li>Every active member who orders at least once in a loop pays once before the loop closes.</li>
-      <li>If someone skips an entire loop (not excused and didn't join mid-loop), they get +1 catch-up turn for the next loop.</li>
-      <li>Priority order when picking: (1) Catch-up turns, (2) Priority flag from re-picks, (3) Random among pending members, (4) Longest-ago payer if all present already paid.</li>
-    </ul>
+  <section class="retro-card stack-sm">
+    <h2 class="text-xl font-bold" style="margin:0">All-time totals</h2>
+    <template x-for="a in allTime" :key="a.name">
+      <div class="row-between" style="border-bottom:1px dashed var(--border-color);padding-bottom:0.35rem">
+        <span class="font-bold" x-text="a.name"></span>
+        <span x-text="a.times_paid + ' rounds · Rs.' + a.total_fronted"></span>
+      </div>
+    </template>
   </section>
 </div>
+{% endblock %}
+
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/turns.js' %}"></script>
 {% endblock %}

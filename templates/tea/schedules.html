@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Poll times · {{ group.name }} · ChaiRound{% endblock %}
+
+{% block content %}
+{% include "tea/_group_nav.html" with active_tab="more" %}
+{{ initial_state|json_script:"page-state" }}
+
+<div class="stack" x-data="schedulesPage">
+  <section class="retro-card stack-sm">
+    <div class="row-between">
+      <h1 class="font-display text-3xl" style="margin:0">Poll times</h1>
+      <select aria-label="Turn order scope" class="retro-input" style="width:auto" :value="rotationScope" @change="act({ action: 'rotation_scope', rotation_scope: $event.target.value })">
+        <option value="shared">One shared turn order</option>
+        <option value="per_schedule">Separate turn order per poll</option>
+      </select>
+    </div>
+
+    <template x-if="schedules.length === 0">
+      <div class="retro-ticket text-center stack-sm">
+        <div class="font-bold">No poll times set yet</div>
+        <p class="text-sm muted" style="margin:0">Add a poll time below so polls open automatically every day.</p>
+      </div>
+    </template>
+
+    <template x-for="s in schedules" :key="s.id">
+      <div class="retro-ticket row-between">
+        <div>
+          <div class="font-bold text-lg" x-text="s.name"></div>
+          <div class="text-sm muted" x-text="fmt12(s.open_time) + ' – ' + fmt12(s.close_time) + ' · ' + (s.default_shop_name || 'All included shops')"></div>
+        </div>
+        <div class="row">
+          <button type="button" class="retro-btn retro-btn-sm" @click="act({ action: 'toggle', schedule_id: s.id })" x-text="s.active ? 'Pause' : 'Resume'"></button>
+          <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="deleteSchedule(s)">Delete</button>
+        </div>
+      </div>
+    </template>
+  </section>
+
+  <section class="retro-card stack-sm">
+    <div class="text-sm font-bold">Quick presets</div>
+    <div class="row">
+      <button type="button" class="retro-btn retro-btn-mustard retro-btn-sm" @click="applyPreset('Morning tea', '09:30', '10:00')">Morning tea (9:30 AM – 10:00 AM)</button>
+      <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="applyPreset('4pm tea', '15:15', '15:45')">4pm tea (3:15 PM – 3:45 PM)</button>
+    </div>
+    <form @submit.prevent="createSchedule()" class="grid-2">
+      <input x-model="name" placeholder="Name (e.g. Morning tea)" aria-label="Poll name" class="retro-input" />
+      <select x-model="shopId" aria-label="Shop" class="retro-input">
+        <option value="">All included shops</option>
+        <template x-for="sh in shops" :key="sh.id"><option :value="sh.id" x-text="sh.name"></option></template>
+      </select>
+      <div>
+        <label for="s-open" class="text-xs font-bold">Opens at</label>
+        <input id="s-open" type="time" x-model="openTime" class="retro-input" />
+      </div>
+      <div>
+        <label for="s-close" class="text-xs font-bold">Closes at</label>
+        <input id="s-close" type="time" x-model="closeTime" class="retro-input" />
+      </div>
+      <p x-show="formError" x-text="formError" role="alert" style="grid-column:1 / -1;color:var(--tomato);font-weight:700;margin:0"></p>
+      <button type="submit" :disabled="busy" class="retro-btn retro-btn-primary" style="grid-column:1 / -1">Add poll time</button>
+    </form>
+  </section>
+</div>
+{% endblock %}
+
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/schedules.js' %}"></script>
+{% endblock %}

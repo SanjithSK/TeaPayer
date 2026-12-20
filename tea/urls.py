@@ -22,6 +22,7 @@ urlpatterns = [
     path("g/<str:code>/unpaid/", views.group_unpaid, name="group_unpaid"),
     path("g/<str:code>/history/", views.group_history, name="group_history"),
     path("g/<str:code>/history/export/", views.group_history_csv, name="group_history_csv"),
+    path("g/<str:code>/schedules/", views.group_schedules, name="group_schedules"),
     path("g/<str:code>/menu/", views.group_menu, name="group_menu"),
     path("g/<str:code>/settings/", views.group_settings, name="group_settings"),
 ]

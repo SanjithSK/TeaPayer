@@ -1,8 +1,35 @@
-<nav class="flex flex-wrap gap-2 mb-5" aria-label="Group navigation">
-  <a href="{% url 'tea:group_home' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'home' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">Today</a>
-  <a href="{% url 'tea:group_fairness' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'fairness' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">Fairness</a>
-  <a href="{% url 'tea:group_unpaid' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'unpaid' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">Unpaid</a>
-  <a href="{% url 'tea:group_history' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'history' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">History</a>
-  <a href="{% url 'tea:group_menu' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'menu' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">Menu</a>
-  <a href="{% url 'tea:group_settings' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'settings' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">Settings</a>
+<nav class="group-tabs-desktop" aria-label="Group navigation">
+  <a href="/groups/{{ group.code }}/" class="group-tab-link {% if active_tab == 'today' %}active{% endif %}">
+    <svg width="16" height="16"><use href="#icon-coffee"/></svg> Today
+  </a>
+  <a href="/groups/{{ group.code }}/menu/" class="group-tab-link {% if active_tab == 'menu' %}active{% endif %}">
+    <svg width="16" height="16"><use href="#icon-menu"/></svg> Menu
+  </a>
+  <a href="/groups/{{ group.code }}/turns/" class="group-tab-link {% if active_tab == 'turns' %}active{% endif %}">
+    <svg width="16" height="16"><use href="#icon-turns"/></svg> Turns
+  </a>
+  <a href="/groups/{{ group.code }}/dues/" class="group-tab-link {% if active_tab == 'dues' %}active{% endif %}">
+    <svg width="16" height="16"><use href="#icon-dues"/></svg> Dues
+  </a>
+  <a href="/groups/{{ group.code }}/more/" class="group-tab-link {% if active_tab == 'more' %}active{% endif %}">
+    <svg width="16" height="16"><use href="#icon-more"/></svg> More
+  </a>
+</nav>
+
+<nav class="group-tabs-mobile" aria-label="Group navigation">
+  <a href="/groups/{{ group.code }}/" class="group-tab-mobile-link {% if active_tab == 'today' %}active{% endif %}">
+    <svg width="20" height="20"><use href="#icon-coffee"/></svg><span>Today</span>
+  </a>
+  <a href="/groups/{{ group.code }}/menu/" class="group-tab-mobile-link {% if active_tab == 'menu' %}active{% endif %}">
+    <svg width="20" height="20"><use href="#icon-menu"/></svg><span>Menu</span>
+  </a>
+  <a href="/groups/{{ group.code }}/turns/" class="group-tab-mobile-link {% if active_tab == 'turns' %}active{% endif %}">
+    <svg width="20" height="20"><use href="#icon-turns"/></svg><span>Turns</span>
+  </a>
+  <a href="/groups/{{ group.code }}/dues/" class="group-tab-mobile-link {% if active_tab == 'dues' %}active{% endif %}">
+    <svg width="20" height="20"><use href="#icon-dues"/></svg><span>Dues</span>
+  </a>
+  <a href="/groups/{{ group.code }}/more/" class="group-tab-mobile-link {% if active_tab == 'more' %}active{% endif %}">
+    <svg width="20" height="20"><use href="#icon-more"/></svg><span>More</span>
+  </a>
 </nav>

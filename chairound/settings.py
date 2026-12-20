@@ -63,6 +63,9 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django.contrib.sites",
     "channels",
+    "rest_framework",
+    "drf_spectacular",
+    "django_filters",
     "axes",
     "allauth",
     "allauth.account",
@@ -72,6 +75,7 @@ INSTALLED_APPS = [
     "accounts",
     "tea",
     "analytics",
+    "api",
 ]
 
 MIDDLEWARE = [
@@ -159,9 +163,9 @@ AUTHENTICATION_BACKENDS = [
     "allauth.account.auth_backends.AuthenticationBackend",
 ]
 
-LOGIN_URL = "/accounts/login/"
+LOGIN_URL = "/login/"
 LOGIN_REDIRECT_URL = "/"
-LOGOUT_REDIRECT_URL = "/accounts/login/"
+LOGOUT_REDIRECT_URL = "/login/"
 
 # django-allauth configuration
 ACCOUNT_EMAIL_REQUIRED = True
@@ -199,7 +203,8 @@ USE_TZ = True
 # Static files
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-STATICFILES_DIRS = [BASE_DIR / "static"]
+STATICFILES_DIRS = [d for d in [BASE_DIR / "static"] if d.exists()]
+WHITENOISE_USE_FINDERS = DEBUG
 
 STORAGES = {
     "staticfiles": {
@@ -250,10 +255,39 @@ ANALYTICS_IP_SALT = _require_in_prod(
 )
 GEOIP2_PATH = config("GEOIP2_PATH", default="").strip()
 
+# DRF & OpenAPI
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.SessionAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
+    ],
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "DEFAULT_FILTER_BACKENDS": [
+        "django_filters.rest_framework.DjangoFilterBackend",
+        "rest_framework.filters.SearchFilter",
+        "rest_framework.filters.OrderingFilter",
+    ],
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 25,
+    "EXCEPTION_HANDLER": "api.exceptions.chairound_exception_handler",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "ChaiRound API",
+    "DESCRIPTION": "API-first backend for ChaiRound",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "SERVE_PERMISSIONS": ["api.permissions.IsSuperuserOrDebug"],
+}
+
 # Celery & Beat
 CELERY_BROKER_URL = REDIS_URL or "memory://"
 CELERY_RESULT_BACKEND = REDIS_URL or "cache+memory://"
+CELERY_TASK_ALWAYS_EAGER = config("CELERY_TASK_ALWAYS_EAGER", default=DEBUG and not bool(REDIS_URL), cast=bool)
 CELERY_TIMEZONE = TIME_ZONE
+DEV_SCHEDULER = config("DEV_SCHEDULER", default=DEBUG, cast=bool)
 CELERY_BEAT_SCHEDULE = {
     "poll-lifecycle-sweep-every-minute": {
         "task": "tea.tasks.sweep_daily_polls",

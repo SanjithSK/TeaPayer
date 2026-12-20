@@ -1,32 +1,13 @@
 {% extends "base.html" %}
-
-{% block title %}Privacy — ChaiRound{% endblock %}
-
+{% block title %}Privacy · ChaiRound{% endblock %}
 {% block content %}
-<div class="mt-6 space-y-5">
-  <section class="retro-card p-6 sm:p-8 space-y-4">
-    <h1 class="font-display text-3xl sm:text-4xl" style="color: var(--text-main);">
-      Privacy
-    </h1>
-
-    <div class="space-y-3 text-lg prose-limit" style="color: var(--text-main);">
-      <p>
-        ChaiRound collects lightweight, anonymous usage statistics to keep the app reliable and understand how groups use daily polls.
-      </p>
-      <ul class="list-disc pl-6 space-y-2" style="color: var(--text-muted);">
-        <li><strong>What we collect:</strong> page paths, referrer domain, device type, browser, OS, country/city (if GeoIP is enabled), and group actions.</li>
-        <li><strong>What we never store:</strong> we do not store your raw IP address or raw User-Agent string. IP addresses are immediately hashed with a secret salt using SHA-256.</li>
-        <li><strong>Cookies:</strong> we use one first-party cookie (<code>sv_vid</code>) with a random UUID to tell unique visitors from repeat visitors, plus a session cookie for sign-in.</li>
-        <li><strong>Do Not Track:</strong> if your browser sends <code>DNT: 1</code>, ChaiRound skips all analytics tracking.</li>
-        <li><strong>Retention:</strong> raw visit records are automatically deleted after 180 days, and you can anonymize/delete your account at any time from your Profile.</li>
-      </ul>
-    </div>
-
-    <div class="pt-2">
-      <a href="{% url 'tea:home' %}" class="retro-btn retro-btn-mustard">
-        Back to ChaiRound
-      </a>
-    </div>
-  </section>
-</div>
+<section class="retro-card stack">
+  <h1 class="font-display text-3xl" style="margin:0">Privacy</h1>
+  <p style="margin:0">
+    ChaiRound collects only what is needed to run your group's tea polls and split bills: your email address, display name, optional UPI ID (visible only to your group members), and anonymous usage metrics (hashed IP, device type, and browser).
+  </p>
+  <p style="margin:0">
+    We never store raw IP addresses or passwords, and we respect Do Not Track headers. You can delete your account at any time from your <a href="/profile/" class="underline font-bold">Profile</a>.
+  </p>
+</section>
 {% endblock %}

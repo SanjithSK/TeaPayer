@@ -1,0 +1,48 @@
+from django.urls import path
+from . import auth_views, superadmin_views, tea_views
+
+urlpatterns = [
+    # Auth
+    path("auth/csrf/", auth_views.csrf_token_view, name="api_csrf"),
+    path("auth/session/", auth_views.session_view, name="api_session"),
+    path("auth/google/", auth_views.google_login_view, name="api_google_login"),
+    path("auth/email-code/request/", auth_views.email_code_request_view, name="api_otp_request"),
+    path("auth/email-code/verify/", auth_views.email_code_verify_view, name="api_otp_verify"),
+    path("auth/logout/", auth_views.logout_view, name="api_logout"),
+    path("auth/profile/", auth_views.profile_api_view, name="api_profile"),
+    # Home & Groups
+    path("home/", tea_views.home_api_view, name="api_home"),
+    path("groups/", tea_views.groups_list_create_api, name="api_groups"),
+    path("groups/join/", tea_views.join_group_api, name="api_join_group"),
+    path("groups/<str:code>/today/", tea_views.group_today_api, name="api_group_today"),
+    path("groups/<str:code>/polls/open/", tea_views.poll_open_api, name="api_poll_open"),
+    path("groups/<str:code>/polls/<int:poll_id>/vote/", tea_views.cast_vote_api, name="api_cast_vote"),
+    path("groups/<str:code>/polls/<int:poll_id>/close/", tea_views.poll_close_api, name="api_poll_close"),
+    path("groups/<str:code>/polls/<int:poll_id>/extend/", tea_views.poll_extend_api, name="api_poll_extend"),
+    path("groups/<str:code>/polls/<int:poll_id>/skip/", tea_views.poll_skip_api, name="api_poll_skip"),
+    path("groups/<str:code>/polls/<int:poll_id>/nudge/", tea_views.poll_nudge_api, name="api_poll_nudge"),
+    path("groups/<str:code>/polls/<int:poll_id>/repick/", tea_views.poll_repick_api, name="api_poll_repick"),
+    path("groups/<str:code>/payments/<int:payment_id>/mark-paid/", tea_views.payment_mark_paid_api, name="api_mark_paid"),
+    path("groups/<str:code>/payments/<int:payment_id>/confirm/", tea_views.payment_confirm_api, name="api_confirm_paid"),
+    path("groups/<str:code>/bills/<int:bill_id>/confirm-all/", tea_views.payment_confirm_all_api, name="api_confirm_all"),
+    path("groups/<str:code>/payments/<int:payment_id>/remind/", tea_views.payment_remind_api, name="api_remind"),
+    path("groups/<str:code>/schedules/", tea_views.schedules_api, name="api_schedules"),
+    path("groups/<str:code>/menu/", tea_views.menu_api, name="api_menu"),
+    path("groups/<str:code>/fairness/", tea_views.fairness_api, name="api_fairness"),
+    path("groups/<str:code>/unpaid/", tea_views.unpaid_api, name="api_unpaid"),
+    path("groups/<str:code>/history/", tea_views.history_api, name="api_history"),
+    path("groups/<str:code>/settings/", tea_views.group_settings_api, name="api_group_settings"),
+    # Superadmin (404 for non-superusers)
+    path("superadmin/overview/", superadmin_views.sa_overview_api, name="api_sa_overview"),
+    path("superadmin/users/", superadmin_views.sa_users_api, name="api_sa_users"),
+    path("superadmin/users/<int:user_id>/", superadmin_views.sa_user_detail_api, name="api_sa_user_detail"),
+    path("superadmin/groups/", superadmin_views.sa_groups_api, name="api_sa_groups"),
+    path("superadmin/catalog/", superadmin_views.sa_catalog_api, name="api_sa_catalog"),
+    path("superadmin/suggestions/", superadmin_views.sa_suggestions_api, name="api_sa_suggestions"),
+    path("superadmin/polls/", superadmin_views.sa_polls_api, name="api_sa_polls"),
+    path("superadmin/analytics/", superadmin_views.sa_analytics_api, name="api_sa_analytics"),
+    path("superadmin/communication/", superadmin_views.sa_communication_api, name="api_sa_communication"),
+    path("superadmin/health/", superadmin_views.sa_health_api, name="api_sa_health"),
+    path("superadmin/audit/", superadmin_views.sa_audit_api, name="api_sa_audit"),
+    path("superadmin/settings/", superadmin_views.sa_settings_api, name="api_sa_settings"),
+]

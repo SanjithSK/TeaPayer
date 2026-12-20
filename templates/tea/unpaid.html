@@ -1,61 +1,28 @@
 {% extends "base.html" %}
-
-{% block title %}Unpaid Bills — {{ group.name }} — ChaiRound{% endblock %}
+{% load static %}
+{% block title %}Dues · {{ group.name }} · ChaiRound{% endblock %}
 
 {% block content %}
-<div class="mt-2 space-y-5">
-  {% include "tea/_group_nav.html" with nav="unpaid" %}
+{% include "tea/_group_nav.html" with active_tab="dues" %}
+{{ initial_state|json_script:"page-state" }}
 
-  <section class="retro-card p-5 sm:p-6 space-y-4">
-    <h1 class="font-display text-3xl">Who owes whom</h1>
-    {% if ledger %}
-    <ul class="space-y-2.5">
-      {% for row in ledger %}
-      <li class="retro-ticket p-4 flex flex-wrap items-center justify-between gap-2 text-lg">
-        <span><strong>{{ row.debtor.display_name }}</strong> owes <strong>{{ row.creditor.display_name }}</strong></span>
-        <span class="retro-badge" style="background-color: var(--mustard); color: #2B1A10;">Rs.{{ row.amount }} ({{ row.count }} bill{{ row.count|pluralize }})</span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-base" style="color: var(--text-muted);">Everyone is settled up!</p>
-    {% endif %}
-  </section>
-
-  <section class="retro-card p-5 sm:p-6 space-y-4">
-    <h2 class="text-xl font-bold">Unpaid bill items</h2>
-    <div class="space-y-2.5">
-      {% for p in unpaid_payments %}
-      <div class="retro-ticket p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div class="text-lg font-bold">{{ p.bill_line.member.display_name }} → {{ p.bill_line.bill.payer.display_name }} (Rs.{{ p.bill_line.amount }})</div>
-          <div class="text-sm" style="color: var(--text-muted);">{{ p.bill_line.bill.poll.date }} · {{ p.bill_line.item_name_snapshot }} · {{ p.get_status_display }}</div>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          {% if p.bill_line.member_id == membership.id and p.status == 'pending' %}
-          <form method="post" action="{% url 'tea:payment_mark_paid' code=group.code payment_id=p.id %}">
-            {% csrf_token %}
-            <button type="submit" class="retro-btn retro-btn-teal px-3.5 py-2 text-base">I paid</button>
-          </form>
-          {% endif %}
-          {% if p.bill_line.bill.payer_id == membership.id or is_admin %}
-          <form method="post" action="{% url 'tea:payment_confirm' code=group.code payment_id=p.id %}">
-            {% csrf_token %}
-            <button type="submit" class="retro-btn retro-btn-mustard px-3.5 py-2 text-base">Mark received</button>
-          </form>
-          <form method="post" action="{% url 'tea:payment_remind' code=group.code payment_id=p.id %}">
-            {% csrf_token %}
-            <button type="submit" class="retro-btn retro-btn-cream px-3.5 py-2 text-base" {% if p.last_reminded_on == today %}disabled{% endif %}>
-              {% if p.last_reminded_on == today %}Reminded today{% else %}Send reminder{% endif %}
-            </button>
-          </form>
-          {% endif %}
-        </div>
-      </div>
-      {% empty %}
-      <p class="text-base" style="color: var(--text-muted);">No unpaid items.</p>
-      {% endfor %}
+<section class="retro-card stack-sm" x-data="duesPage">
+  <h1 class="font-display text-3xl" style="margin:0">Dues</h1>
+  <template x-if="ledger.length === 0">
+    <div class="retro-ticket text-center stack-sm">
+      <div class="font-bold">All settled!</div>
+      <p class="text-sm muted" style="margin:0">Nobody owes anything right now.</p>
     </div>
-  </section>
-</div>
+  </template>
+  <template x-for="(l, idx) in ledger" :key="idx">
+    <div class="retro-ticket row-between">
+      <span><strong x-text="l.debtor"></strong> owes <strong x-text="l.creditor"></strong></span>
+      <strong>Rs.<span x-text="l.amount"></span> (<span x-text="l.count"></span>)</strong>
+    </div>
+  </template>
+</section>
+{% endblock %}
+
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/dues.js' %}"></script>
 {% endblock %}

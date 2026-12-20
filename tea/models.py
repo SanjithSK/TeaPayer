@@ -2,7 +2,9 @@ import secrets
 from datetime import time
 from decimal import Decimal
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import Q
 from core.utils import generate_room_code
 
 
@@ -11,11 +13,18 @@ def default_invite_code() -> str:
 
 
 class Group(models.Model):
+    class RotationScope(models.TextChoices):
+        SHARED = "shared", "Shared across schedules"
+        SEPARATE = "separate", "Separate loop per schedule"
+
     code = models.CharField(max_length=12, unique=True, db_index=True, default=generate_room_code)
     name = models.CharField(max_length=80)
-    active_weekdays = models.CharField(max_length=20, default="0,1,2,3,4")  # Mon-Fri
+    active_weekdays = models.CharField(max_length=20, default="0,1,2,3,4")
     poll_open_time = models.TimeField(default=time(15, 15))
     poll_close_time = models.TimeField(default=time(15, 45))
+    rotation_scope = models.CharField(
+        max_length=16, choices=RotationScope.choices, default=RotationScope.SHARED
+    )
     default_shop = models.ForeignKey(
         "Shop",
         on_delete=models.SET_NULL,
@@ -25,6 +34,7 @@ class Group(models.Model):
     )
     invite_code = models.CharField(max_length=32, unique=True, default=default_invite_code)
     invite_enabled = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -41,12 +51,7 @@ class Group(models.Model):
 
     @property
     def active_weekday_set(self) -> set[int]:
-        out = set()
-        for part in self.active_weekdays.split(","):
-            part = part.strip()
-            if part.isdigit():
-                out.add(int(part))
-        return out
+        return {int(p.strip()) for p in self.active_weekdays.split(",") if p.strip().isdigit()}
 
 
 class Membership(models.Model):
@@ -81,40 +86,197 @@ class Membership(models.Model):
         return self.user.get_full_name() or self.user.email or self.user.username
 
 
+class ShopManager(models.Manager):
+    def visible_to(self, group: Group, include_inactive: bool = False):
+        qs = self.filter(Q(group__isnull=True) | Q(group=group), is_deleted=False)
+        if not include_inactive:
+            qs = qs.filter(active=True)
+        return qs
+
+
 class Shop(models.Model):
-    group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="shops")
+    group = models.ForeignKey(
+        Group, on_delete=models.CASCADE, null=True, blank=True, related_name="shops"
+    )
     name = models.CharField(max_length=80)
+    city_area = models.CharField(max_length=100, blank=True, default="")
     note = models.CharField(max_length=200, blank=True, default="")
+    logo = models.CharField(max_length=255, blank=True, default="")
+    active = models.BooleanField(default=True)
+    is_deleted = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = ShopManager()
 
     class Meta:
         ordering = ["name"]
 
     def __str__(self) -> str:
-        return f"{self.name} ({self.group.name})"
+        scope = self.group.name if self.group else "Common"
+        return f"{self.name} ({scope})"
+
+    @property
+    def is_common(self) -> bool:
+        return self.group_id is None
+
+
+class ItemManager(models.Manager):
+    def visible_to(self, group: Group, include_inactive: bool = False):
+        qs = self.filter(Q(group__isnull=True) | Q(group=group), is_deleted=False)
+        if not include_inactive:
+            qs = qs.filter(active=True)
+        return qs
 
 
 class Item(models.Model):
+    class Category(models.TextChoices):
+        TEA = "tea", "Tea"
+        COFFEE = "coffee", "Coffee"
+        SNACKS = "snacks", "Snacks"
+        OTHER = "other", "Other"
+
     shop = models.ForeignKey(Shop, on_delete=models.CASCADE, related_name="items")
+    group = models.ForeignKey(
+        Group, on_delete=models.CASCADE, null=True, blank=True, related_name="items"
+    )
     name = models.CharField(max_length=80)
+    category = models.CharField(max_length=20, choices=Category.choices, default=Category.TEA)
     price = models.DecimalField(max_digits=8, decimal_places=2)
+    image = models.CharField(max_length=255, blank=True, default="")
     active = models.BooleanField(default=True)
+    is_deleted = models.BooleanField(default=False)
+
+    objects = ItemManager()
 
     class Meta:
         ordering = ["name", "id"]
 
+    def clean(self):
+        super().clean()
+        if self.shop_id:
+            if self.group_id is None and self.shop.group_id is not None:
+                raise ValidationError("A common item can only sit under a common shop.")
+            if (
+                self.group_id is not None
+                and self.shop.group_id is not None
+                and self.group_id != self.shop.group_id
+            ):
+                raise ValidationError("An item cannot reference another group's shop.")
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save(*args, **kwargs)
+
     def __str__(self) -> str:
         return f"{self.name} (Rs.{self.price})"
+
+    @property
+    def is_common(self) -> bool:
+        return self.group_id is None
+
+
+class GroupHiddenShop(models.Model):
+    group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="hidden_shops")
+    shop = models.ForeignKey(Shop, on_delete=models.CASCADE, related_name="hidden_in_groups")
+
+    class Meta:
+        unique_together = ("group", "shop")
+
+
+class GroupIncludedShop(models.Model):
+    """Common (superadmin) shops that a group has opted in to include in its polls."""
+    group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="included_common_shops")
+    shop = models.ForeignKey(Shop, on_delete=models.CASCADE, related_name="included_in_groups")
+
+    class Meta:
+        unique_together = ("group", "shop")
+
+
+class GroupHiddenItem(models.Model):
+    group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="hidden_items")
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name="hidden_in_groups")
+
+    class Meta:
+        unique_together = ("group", "item")
+
+
+class GroupItemPrice(models.Model):
+    group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="item_prices")
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name="group_prices")
+    price = models.DecimalField(max_digits=8, decimal_places=2)
+
+    class Meta:
+        unique_together = ("group", "item")
+
+
+class CatalogSuggestion(models.Model):
+    class Kind(models.TextChoices):
+        SHOP = "shop", "Shop"
+        ITEM = "item", "Product"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="catalog_suggestions")
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="catalog_suggestions"
+    )
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    source_shop = models.ForeignKey(Shop, on_delete=models.SET_NULL, null=True, blank=True)
+    source_item = models.ForeignKey(Item, on_delete=models.SET_NULL, null=True, blank=True)
+    name = models.CharField(max_length=80)
+    category = models.CharField(max_length=20, choices=Item.Category.choices, default=Item.Category.TEA)
+    price = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    note = models.CharField(max_length=200, blank=True, default="")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
+    admin_reason = models.CharField(max_length=255, blank=True, default="")
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="reviewed_suggestions"
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class PollSchedule(models.Model):
+    group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="schedules")
+    name = models.CharField(max_length=60)
+    active = models.BooleanField(default=True)
+    weekdays = models.CharField(max_length=20, default="0,1,2,3,4")
+    open_time = models.TimeField(default=time(15, 15))
+    close_time = models.TimeField(default=time(15, 45))
+    reminder_minutes = models.PositiveSmallIntegerField(default=10)
+    default_shop = models.ForeignKey(
+        Shop, on_delete=models.SET_NULL, null=True, blank=True, related_name="schedules"
+    )
+    allowed_items = models.ManyToManyField(Item, blank=True, related_name="allowed_in_schedules")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["open_time", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.group.name} · {self.name}"
+
+    @property
+    def weekday_set(self) -> set[int]:
+        return {int(p.strip()) for p in self.weekdays.split(",") if p.strip().isdigit()}
 
 
 class GroupHoliday(models.Model):
     group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="holidays")
+    schedule = models.ForeignKey(
+        PollSchedule, on_delete=models.CASCADE, null=True, blank=True, related_name="holidays"
+    )
     date = models.DateField()
     reason = models.CharField(max_length=100, blank=True, default="")
     skipped_manually = models.BooleanField(default=False)
 
     class Meta:
-        unique_together = ("group", "date")
         ordering = ["-date"]
 
 
@@ -130,6 +292,9 @@ class Poll(models.Model):
         PERCENT = "percent", "Percentage (%)"
 
     group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="polls")
+    schedule = models.ForeignKey(
+        PollSchedule, on_delete=models.SET_NULL, null=True, blank=True, related_name="polls"
+    )
     date = models.DateField(db_index=True)
     shop = models.ForeignKey(Shop, on_delete=models.SET_NULL, null=True, blank=True, related_name="polls")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
@@ -143,11 +308,17 @@ class Poll(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        unique_together = ("group", "date")
-        ordering = ["-date", "-created_at"]
+        unique_together = ("schedule", "date")
+        ordering = ["-date", "-opens_at", "-created_at"]
 
     def __str__(self) -> str:
-        return f"{self.group.name} - {self.date} ({self.status})"
+        label = self.schedule.name if self.schedule else self.group.name
+        return f"{label}, {self.date:%d %b}"
+
+    @property
+    def display_title(self) -> str:
+        label = self.schedule.name if self.schedule else "Daily tea"
+        return f"{label}, {self.date:%d %b}"
 
 
 class Vote(models.Model):
@@ -161,19 +332,41 @@ class Vote(models.Model):
     class Meta:
         unique_together = ("poll", "member")
 
+    def get_order_items(self) -> list[tuple["Item", int]]:
+        if self.is_skip:
+            return []
+        vis = list(self.vote_items.select_related("item").order_by("id"))
+        if vis:
+            return [(vi.item, vi.quantity) for vi in vis if vi.item_id]
+        if self.item_id:
+            return [(self.item, self.quantity)]
+        return []
+
+
+class VoteItem(models.Model):
+    vote = models.ForeignKey(Vote, on_delete=models.CASCADE, related_name="vote_items")
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name="vote_items")
+    quantity = models.PositiveSmallIntegerField(default=1)
+
+    class Meta:
+        unique_together = ("vote", "item")
+
 
 class RotationCycle(models.Model):
     group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="cycles")
+    schedule = models.ForeignKey(
+        PollSchedule, on_delete=models.SET_NULL, null=True, blank=True, related_name="cycles"
+    )
     number = models.PositiveIntegerField()
     started_at = models.DateTimeField(auto_now_add=True)
     closed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        unique_together = ("group", "number")
         ordering = ["-number"]
 
     def __str__(self) -> str:
-        return f"{self.group.name} Loop #{self.number}"
+        scope = self.schedule.name if self.schedule else "Shared"
+        return f"{self.group.name} ({scope}) Loop #{self.number}"
 
 
 class CycleMember(models.Model):

@@ -1,7 +1,7 @@
 from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
 from django.utils import timezone
-from .models import Bill, BillLine, PayerPick, Payment, Poll
+from .models import Bill, BillLine, GroupItemPrice, PayerPick, Payment, Poll
 
 
 def _round_rupee(val: Decimal) -> Decimal:
@@ -11,8 +11,7 @@ def _round_rupee(val: Decimal) -> Decimal:
 def generate_bill_for_poll(poll: Poll) -> Bill | None:
     """
     Generate today's Bill and BillLines idempotently when a poll closes.
-    Rounds each non-payer share to the nearest rupee and adds any rounding
-    difference to the payer's line so lines sum exactly to total_amount.
+    Uses GroupItemPrice override if present, and adds rounding difference to payer's line.
     """
     with transaction.atomic():
         poll = Poll.objects.select_for_update().get(pk=poll.pk)
@@ -27,12 +26,28 @@ def generate_bill_for_poll(poll: Poll) -> Bill | None:
         orders = list(
             poll.votes.filter(is_skip=False, item__isnull=False, member__active=True)
             .select_related("item", "member")
+            .prefetch_related("vote_items__item")
             .order_by("member_id")
         )
         if not orders:
             return None
 
-        items_total = sum((v.item.price * v.quantity for v in orders), Decimal("0.00"))
+        price_overrides = {
+            gp.item_id: gp.price
+            for gp in GroupItemPrice.objects.filter(group=poll.group)
+        }
+
+        def order_subtotal_and_snapshot(v) -> tuple[Decimal, str, Decimal, int]:
+            items = v.get_order_items()
+            if len(items) == 1:
+                it, q = items[0]
+                up = price_overrides.get(it.id, it.price)
+                return (up * q, it.name, up, q)
+            sub = sum((price_overrides.get(it.id, it.price) * q for it, q in items), Decimal("0.00"))
+            label = ", ".join(f"{it.name} × {q}" for it, q in items)[:120]
+            return (sub, label, sub, 1)
+
+        items_total = sum((order_subtotal_and_snapshot(v)[0] for v in orders), Decimal("0.00"))
         if poll.extra_charge_type == Poll.ExtraChargeType.FLAT:
             extra_total = poll.extra_charge_value
         elif poll.extra_charge_type == Poll.ExtraChargeType.PERCENT:
@@ -60,28 +75,30 @@ def generate_bill_for_poll(poll: Poll) -> Bill | None:
             if v.member_id == pick.member_id:
                 payer_order = v
                 continue
-            raw_amt = (v.item.price * v.quantity) + extra_per_person
+            sub, snap_name, snap_up, snap_qty = order_subtotal_and_snapshot(v)
+            raw_amt = sub + extra_per_person
             rounded_amt = _round_rupee(raw_amt)
             non_payer_sum += rounded_amt
             line = BillLine.objects.create(
                 bill=bill,
                 member=v.member,
-                item_name_snapshot=v.item.name,
-                unit_price_snapshot=v.item.price,
-                quantity=v.quantity,
+                item_name_snapshot=snap_name,
+                unit_price_snapshot=snap_up,
+                quantity=snap_qty,
                 share_of_extras=extra_per_person,
                 amount=rounded_amt,
             )
             Payment.objects.create(bill_line=line, status=Payment.Status.PENDING)
 
         if payer_order is not None:
+            _, p_name, p_up, p_qty = order_subtotal_and_snapshot(payer_order)
             payer_amt = exact_total - non_payer_sum
             payer_line = BillLine.objects.create(
                 bill=bill,
                 member=payer_order.member,
-                item_name_snapshot=payer_order.item.name,
-                unit_price_snapshot=payer_order.item.price,
-                quantity=payer_order.quantity,
+                item_name_snapshot=p_name,
+                unit_price_snapshot=p_up,
+                quantity=p_qty,
                 share_of_extras=extra_per_person,
                 amount=payer_amt,
             )

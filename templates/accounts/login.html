@@ -1,46 +1,54 @@
 {% extends "base.html" %}
-{% load socialaccount %}
+{% load static %}
+{% block title %}Sign in · ChaiRound{% endblock %}
 
-{% block title %}Sign in — ChaiRound{% endblock %}
+{% block extra_head %}
+  {% if google_client_id %}
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+  {% endif %}
+{% endblock %}
 
 {% block content %}
-<div class="mt-6 sm:mt-10 max-w-md mx-auto">
-  <section class="retro-card p-6 sm:p-8 space-y-5">
-    <div>
-      <h1 class="font-display text-3xl sm:text-4xl" style="color: var(--text-main);">Sign in</h1>
-      <p class="mt-1 text-base" style="color: var(--text-muted);">
-        No passwords needed. Sign in with Google or a 6-digit email code.
-      </p>
-    </div>
+{{ initial_state|json_script:"page-state" }}
+<section class="retro-card stack" style="max-width:460px;margin:2rem auto" x-data="loginPage">
+  <div>
+    <h1 class="font-display text-3xl" style="margin:0">Sign in</h1>
+    <p class="muted" style="margin:0.35rem 0 0">No passwords needed. Use Google or a 6-digit email code.</p>
+  </div>
 
-    {% if error %}
-    <div class="p-4 rounded-xl border-2 border-[var(--border-color)] text-base font-semibold" style="background-color: var(--tomato); color: #FFF8E7;" role="alert">
-      {{ error }}
-    </div>
-    {% endif %}
+  {% if google_client_id %}
+    <div id="google-btn-slot" style="display:flex;justify-content:center"></div>
+    <div class="text-center text-sm muted">or</div>
+  {% endif %}
 
-    {% if google_enabled %}
-    <a href="{% provider_login_url 'google' %}" class="retro-btn retro-btn-cream w-full">
-      <span>Continue with Google</span>
-    </a>
-    <div class="flex items-center gap-3 text-sm font-semibold" style="color: var(--text-muted);">
-      <span class="flex-1 border-t-2 border-dashed border-[var(--border-color)]"></span>
-      <span>or</span>
-      <span class="flex-1 border-t-2 border-dashed border-[var(--border-color)]"></span>
-    </div>
-    {% endif %}
-
-    <form method="post" class="retro-ticket p-4 space-y-4">
-      {% csrf_token %}
-      <input type="hidden" name="next" value="{{ next }}" />
-      <div>
-        <label for="email" class="block text-base font-semibold mb-2">Work or personal email</label>
-        <input id="email" type="email" name="email" required autofocus placeholder="you@company.com" class="retro-input w-full px-4 py-3" />
-      </div>
-      <button type="submit" class="retro-btn retro-btn-orange w-full">
-        Send 6-digit code
+  <template x-if="step === 'email'">
+    <form @submit.prevent="requestCode()" class="stack-sm">
+      <label for="login-email" class="font-bold text-sm">Email address</label>
+      <input id="login-email" type="email" x-model="email" required placeholder="you@company.com" class="retro-input" />
+      <p x-show="error" x-text="error" role="alert" style="color:var(--tomato);font-weight:700;margin:0"></p>
+      <button type="submit" :disabled="busy" class="retro-btn retro-btn-primary">
+        <span x-text="busy ? 'Sending...' : 'Send 6-digit code'"></span>
       </button>
     </form>
-  </section>
-</div>
+  </template>
+
+  <template x-if="step === 'code'">
+    <form @submit.prevent="verifyCode()" class="stack-sm">
+      <p class="text-sm muted" style="margin:0">Enter the 6-digit code sent to <strong x-text="email"></strong>.</p>
+      <label for="login-code" class="font-bold text-sm">6-digit code</label>
+      <input id="login-code" type="text" inputmode="numeric" maxlength="6" x-model="code" required placeholder="123456" class="retro-input" />
+      <p x-show="error" x-text="error" role="alert" style="color:var(--tomato);font-weight:700;margin:0"></p>
+      <div class="row">
+        <button type="submit" :disabled="busy" class="retro-btn retro-btn-teal" style="flex:1">
+          <span x-text="busy ? 'Verifying...' : 'Verify & sign in'"></span>
+        </button>
+        <button type="button" class="retro-btn" @click="step = 'email'; error = ''">Back</button>
+      </div>
+    </form>
+  </template>
+</section>
+{% endblock %}
+
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/login.js' %}"></script>
 {% endblock %}

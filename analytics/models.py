@@ -71,3 +71,61 @@ class DailyStats(models.Model):
 
     def __str__(self) -> str:
         return f"{self.date}: {self.visits} visits"
+
+
+
+class Announcement(models.Model):
+    title = models.CharField(max_length=120)
+    message = models.TextField()
+    start_date = models.DateField()
+    end_date = models.DateField()
+    target_all = models.BooleanField(default=True)
+    target_groups = models.ManyToManyField("tea.Group", blank=True, related_name="announcements")
+    active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        "auth.User", on_delete=models.SET_NULL, null=True, blank=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class SiteConfig(models.Model):
+    site_name = models.CharField(max_length=60, default="ChaiRound")
+    morning_open_time = models.TimeField(default="09:30")
+    morning_close_time = models.TimeField(default="10:00")
+    evening_open_time = models.TimeField(default="15:15")
+    evening_close_time = models.TimeField(default="15:45")
+    max_schedules_per_group = models.PositiveSmallIntegerField(default=5)
+    max_groups_per_user = models.PositiveSmallIntegerField(default=10)
+    signups_open = models.BooleanField(default=True)
+    maintenance_mode = models.BooleanField(default=False)
+
+    @classmethod
+    def get_solo(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+
+class EmailLog(models.Model):
+    email_type = models.CharField(max_length=32, default="other", db_index=True)
+    recipient = models.EmailField()
+    status = models.CharField(max_length=16, default="sent", db_index=True)
+    error_message = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class SuperadminAuditLog(models.Model):
+    actor = models.ForeignKey("auth.User", on_delete=models.SET_NULL, null=True)
+    action = models.CharField(max_length=64, db_index=True)
+    target_type = models.CharField(max_length=40, blank=True, default="")
+    target_id = models.CharField(max_length=64, blank=True, default="")
+    detail = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]

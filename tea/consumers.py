@@ -57,5 +57,7 @@ class GroupPollConsumer(AsyncWebsocketConsumer):
         group = Group.objects.filter(code=self.group_code).first()
         if not group:
             return None
-        poll = group.polls.order_by("-date").first()
+        poll = group.polls.filter(status=Poll.Status.OPEN).order_by("-date", "-opens_at").first()
+        if not poll:
+            poll = group.polls.order_by("-date", "-opens_at").first()
         return build_poll_state(poll) if poll else None

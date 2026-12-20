@@ -1,79 +1,36 @@
 {% extends "base.html" %}
-
-{% block title %}Profile &amp; Settings — ChaiRound{% endblock %}
+{% load static %}
+{% block title %}Profile · ChaiRound{% endblock %}
 
 {% block content %}
-<div class="mt-6 max-w-xl mx-auto space-y-6">
-  <section class="retro-card p-6 sm:p-8 space-y-5">
-    <div>
-      <h1 class="font-display text-3xl sm:text-4xl" style="color: var(--text-main);">Your profile</h1>
-      <p class="mt-1 text-base" style="color: var(--text-muted);">
-        Set your display name, optional UPI ID (shown only to your groups), and email preferences.
-      </p>
+{{ initial_state|json_script:"page-state" }}
+<section class="retro-card stack" x-data="profilePage">
+  <h1 class="font-display text-3xl" style="margin:0">Your profile</h1>
+  <form @submit.prevent="save()" class="stack">
+    <div class="stack-sm">
+      <label for="prof-name" class="font-bold text-sm">Display name</label>
+      <input id="prof-name" x-model="display_name" required class="retro-input" />
     </div>
-
-    {% if error %}
-    <div class="p-4 rounded-xl border-2 border-[var(--border-color)] text-base font-semibold" style="background-color: var(--tomato); color: #FFF8E7;" role="alert">
-      {{ error }}
+    <div class="stack-sm">
+      <label for="prof-upi" class="font-bold text-sm">UPI ID (optional, shown only to your groups)</label>
+      <input id="prof-upi" x-model="upi_id" placeholder="yourname@upi" class="retro-input" />
     </div>
-    {% endif %}
-
-    {% if saved %}
-    <div class="p-4 rounded-xl border-2 border-[var(--border-color)] text-base font-semibold" style="background-color: var(--teal); color: #FFF8E7;">
-      Profile saved! <a href="{% url 'tea:home' %}" class="underline ml-2">Go to your groups →</a>
+    <div class="retro-ticket stack-sm">
+      <strong class="text-sm">Email notifications</strong>
+      <label class="row"><input type="checkbox" x-model="email_poll_opened" /> Poll opened</label>
+      <label class="row"><input type="checkbox" x-model="email_poll_reminder" /> Reminder before poll closes</label>
+      <label class="row"><input type="checkbox" x-model="email_payer_picked" /> You are picked as today's payer</label>
+      <label class="row"><input type="checkbox" x-model="email_bill_reminder" /> Unpaid dues reminders</label>
     </div>
-    {% endif %}
+    <p x-show="error" x-text="error" role="alert" style="color:var(--tomato);font-weight:700;margin:0"></p>
+    <div class="row-between">
+      <button type="submit" :disabled="busy" class="retro-btn retro-btn-primary">Save profile</button>
+      <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="deleteAccount()">Delete my account</button>
+    </div>
+  </form>
+</section>
+{% endblock %}
 
-    <form method="post" class="retro-ticket p-4 sm:p-5 space-y-4">
-      {% csrf_token %}
-      <div>
-        <label for="display_name" class="block text-base font-semibold mb-1.5">Display name</label>
-        <input id="display_name" type="text" name="display_name" required maxlength="50" value="{{ profile.display_name }}" placeholder="e.g. Rahul" class="retro-input w-full px-4 py-3" />
-      </div>
-
-      <div>
-        <label for="upi_id" class="block text-base font-semibold mb-1.5">UPI ID (optional)</label>
-        <input id="upi_id" type="text" name="upi_id" maxlength="100" value="{{ profile.upi_id }}" placeholder="e.g. rahul@okaxis" class="retro-input w-full px-4 py-3" />
-        <p class="mt-1 text-sm" style="color: var(--text-muted);">Only shown to members of your groups when it is your round to pay.</p>
-      </div>
-
-      <div class="space-y-2 pt-2">
-        <div class="text-base font-semibold">Email notifications</div>
-        <label class="flex items-center gap-3 text-base min-h-[44px]">
-          <input type="checkbox" name="email_poll_opened" class="w-5 h-5" {% if profile.email_poll_opened %}checked{% endif %} />
-          <span>Daily poll opened</span>
-        </label>
-        <label class="flex items-center gap-3 text-base min-h-[44px]">
-          <input type="checkbox" name="email_poll_reminder" class="w-5 h-5" {% if profile.email_poll_reminder %}checked{% endif %} />
-          <span>10-minute closing reminder (if not voted)</span>
-        </label>
-        <label class="flex items-center gap-3 text-base min-h-[44px]">
-          <input type="checkbox" name="email_payer_picked" class="w-5 h-5" {% if profile.email_payer_picked %}checked{% endif %} />
-          <span>You are today's payer</span>
-        </label>
-        <label class="flex items-center gap-3 text-base min-h-[44px]">
-          <input type="checkbox" name="email_bill_reminder" class="w-5 h-5" {% if profile.email_bill_reminder %}checked{% endif %} />
-          <span>Unpaid bill reminders</span>
-        </label>
-      </div>
-
-      <button type="submit" class="retro-btn retro-btn-mustard w-full">
-        Save profile
-      </button>
-    </form>
-  </section>
-
-  <section class="retro-card p-6 space-y-3">
-    <h2 class="text-xl font-bold">Delete my account</h2>
-    <p class="text-base" style="color: var(--text-muted);">
-      This anonymizes your name in group history while keeping past bill totals consistent.
-    </p>
-    <form method="post" action="{% url 'accounts:delete_account' %}" onsubmit="return confirm('Delete and anonymize your ChaiRound account?');">
-      {% csrf_token %}
-      <button type="submit" class="retro-btn retro-btn-tomato">
-        Delete my account
-      </button>
-    </form>
-  </section>
-</div>
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/profile.js' %}"></script>
 {% endblock %}

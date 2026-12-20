@@ -14,11 +14,17 @@ from .models import (
 )
 
 
-def get_or_create_active_cycle(group: Group) -> RotationCycle:
-    cycle = group.cycles.filter(closed_at__isnull=True).order_by("-number").first()
-    if not cycle:
-        last_num = group.cycles.order_by("-number").values_list("number", flat=True).first() or 0
-        cycle = RotationCycle.objects.create(group=group, number=last_num + 1)
+def get_or_create_active_cycle(group: Group, schedule=None) -> RotationCycle:
+    if group.rotation_scope == Group.RotationScope.SEPARATE and schedule is not None:
+        cycle = group.cycles.filter(schedule=schedule, closed_at__isnull=True).order_by("-number").first()
+        if not cycle:
+            last_num = group.cycles.filter(schedule=schedule).order_by("-number").values_list("number", flat=True).first() or 0
+            cycle = RotationCycle.objects.create(group=group, schedule=schedule, number=last_num + 1)
+    else:
+        cycle = group.cycles.filter(schedule__isnull=True, closed_at__isnull=True).order_by("-number").first()
+        if not cycle:
+            last_num = group.cycles.filter(schedule__isnull=True).order_by("-number").values_list("number", flat=True).first() or 0
+            cycle = RotationCycle.objects.create(group=group, schedule=None, number=last_num + 1)
 
     active_members = group.memberships.filter(active=True)
     existing_ids = set(cycle.cycle_members.values_list("member_id", flat=True))
@@ -73,7 +79,9 @@ def _maybe_close_cycle(cycle: RotationCycle) -> None:
         m.save(update_fields=["catchup_turns", "catchup_since"])
 
     # Open the next loop with everyone pending
-    next_cycle = RotationCycle.objects.create(group=cycle.group, number=cycle.number + 1)
+    next_cycle = RotationCycle.objects.create(
+        group=cycle.group, schedule=cycle.schedule, number=cycle.number + 1
+    )
     CycleMember.objects.bulk_create(
         [CycleMember(cycle=next_cycle, member=m) for m in cycle.group.memberships.filter(active=True)]
     )
@@ -110,7 +118,7 @@ def pick_payer_for_poll(
         if not candidates:
             return None
 
-        cycle = get_or_create_active_cycle(poll.group)
+        cycle = get_or_create_active_cycle(poll.group, schedule=poll.schedule)
 
         # Mark everyone who ordered today as attended in the current cycle
         CycleMember.objects.filter(

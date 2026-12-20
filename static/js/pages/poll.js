@@ -1,0 +1,313 @@
+import { apiFetch, ApiError } from '../api.js';
+import { connectGroupWs } from '../ws.js';
+import { readPageState, pushToast, openConfirm, copyText, formatTime12h, formatRelativeDeadline } from '../ui.js';
+
+function drawWheelCanvas(canvas, candidates, angleDeg) {
+  if (!canvas || !candidates.length) return;
+  const ctx = canvas.getContext('2d');
+  const size = canvas.width;
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = cx - 10;
+  const colors = ['#E2672B', '#F2B33D', '#1F6662', '#E9A38F', '#B83A27'];
+  const n = candidates.length;
+  const slice = (Math.PI * 2) / n;
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((angleDeg * Math.PI) / 180);
+
+  for (let i = 0; i < n; i++) {
+    const start = i * slice - Math.PI / 2;
+    const end = start + slice;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, r, start, end);
+    ctx.closePath();
+    ctx.fillStyle = colors[i % colors.length];
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#2B1A10';
+    ctx.stroke();
+
+    ctx.save();
+    ctx.rotate(start + slice / 2);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = i % 5 === 2 || i % 5 === 4 ? '#FFF8E7' : '#2B1A10';
+    ctx.font = 'bold 14px "DM Sans", sans-serif';
+    const label = candidates[i].name.length > 12 ? candidates[i].name.slice(0, 11) + '…' : candidates[i].name;
+    ctx.fillText(label, r - 14, 5);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // Pointer triangle at top
+  ctx.beginPath();
+  ctx.moveTo(cx - 10, 4);
+  ctx.lineTo(cx + 10, 4);
+  ctx.lineTo(cx, 20);
+  ctx.closePath();
+  ctx.fillStyle = '#2B1A10';
+  ctx.fill();
+}
+
+document.addEventListener('alpine:init', () => {
+  window.Alpine.data('pollPage', () => {
+    const init = readPageState();
+    const code = init.group?.code || '';
+    const map = {};
+    if (init.my_order && !init.my_order.is_skip) {
+      for (const it of init.my_order.items || []) map[String(it.item_id)] = it.quantity;
+    } else if (init.my_vote && init.my_vote.choice !== 'skip') {
+      map[String(init.my_vote.choice)] = init.my_vote.quantity || 1;
+    }
+
+    return {
+      code,
+      state: init,
+      selectedItems: map,
+      isSkip: Boolean(init.my_order?.is_skip || init.my_vote?.choice === 'skip'),
+      savedFlash: false,
+      wsConnected: true,
+      adminOpen: false,
+      repickMode: 'mark_absent',
+      repickMemberId: '',
+      repickReason: '',
+      copiedLink: false,
+      setupDismissed: localStorage.getItem(`chai_setup_done_${code}`) === '1',
+      introDismissed: localStorage.getItem(`chai_intro_done_${code}`) === '1',
+      spinner: null,
+      _closeWs: null,
+      init() {
+        this._closeWs = connectGroupWs(this.code, {
+          onStatus: (ok) => (this.wsConnected = ok),
+          onReconnect: () => this.refresh(),
+          onMessage: (msg) => {
+            if (msg.type === 'payer_picked' && msg.spinner) {
+              this.runSpinner(msg.spinner);
+            } else {
+              this.refresh();
+            }
+          },
+        });
+      },
+      destroy() {
+        this._closeWs?.();
+      },
+      fmt12: (v) => formatTime12h(v),
+      fmtRel: (v) => formatRelativeDeadline(v),
+      get poll() { return this.state.poll_state?.poll || null; },
+      get items() { return this.state.poll_state?.items || []; },
+      get members() { return this.state.poll_state?.members || []; },
+      get votedCount() { return this.state.poll_state?.voted_count || 0; },
+      get totalMembers() { return this.state.poll_state?.total_members || 0; },
+      get adminLabel() { return this.state.admin_names?.[0] || 'your group admin'; },
+      get inviteCode() { return this.state.group?.invite_code || this.code; },
+      get inviteUrl() { return `${window.location.origin}/?join=${this.inviteCode}`; },
+      get setupDoneCount() {
+        const s = this.state.setup_progress;
+        if (!s) return 0;
+        return [s.has_shop, s.has_items, s.has_schedule, s.has_friends].filter(Boolean).length;
+      },
+      get showSetupCard() {
+        return Boolean(this.state.is_admin && this.state.setup_progress && !this.setupDismissed && this.setupDoneCount < 4);
+      },
+      async refresh() {
+        try {
+          const pollId = this.poll?.id ? `?poll=${this.poll.id}` : '';
+          const fresh = await apiFetch(`/api/v1/groups/${this.code}/today/${pollId}`);
+          this.state = fresh;
+          this.syncLocalOrderFromState();
+        } catch {
+          // ignore silent background refresh error
+        }
+      },
+      syncLocalOrderFromState() {
+        const nextMap = {};
+        if (this.state.my_order && !this.state.my_order.is_skip) {
+          for (const it of this.state.my_order.items || []) nextMap[String(it.item_id)] = it.quantity;
+          this.isSkip = false;
+        } else if (this.state.my_order?.is_skip) {
+          this.isSkip = true;
+        } else {
+          this.isSkip = false;
+        }
+        this.selectedItems = nextMap;
+      },
+      runSpinner(sp) {
+        this.spinner = sp;
+        this.$nextTick(() => {
+          const canvas = document.getElementById('spinner-wheel-canvas');
+          if (!canvas) return;
+          const n = sp.candidates.length || 1;
+          const sliceDeg = 360 / n;
+          const targetAngle = 360 * (sp.extra_rotations || 4) - (sp.winner_index * sliceDeg + sliceDeg / 2);
+          const start = performance.now();
+          const dur = sp.duration_ms || 3200;
+          const tick = (now) => {
+            const p = Math.min(1, (now - start) / dur);
+            const eased = 1 - Math.pow(1 - p, 3);
+            drawWheelCanvas(canvas, sp.candidates, targetAngle * eased);
+            if (p < 1) {
+              requestAnimationFrame(tick);
+            } else {
+              setTimeout(() => {
+                this.spinner = null;
+                this.refresh();
+              }, 700);
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      },
+      async saveVote(payload, prevItems, prevSkip) {
+        const nextSkip = payload.choice === 'skip';
+        const nextMap = {};
+        if (!nextSkip && payload.items) {
+          for (const it of payload.items) nextMap[String(it.item_id)] = it.quantity;
+        }
+        this.isSkip = nextSkip;
+        this.selectedItems = nextMap;
+
+        try {
+          const res = await apiFetch(`/api/v1/groups/${this.code}/polls/${this.poll.id}/vote/`, {
+            method: 'POST',
+            idempotencyKey: `vote-${this.poll.id}-${Date.now()}`,
+            body: JSON.stringify(nextSkip ? { choice: 'skip' } : { items: payload.items || [] }),
+          });
+          if (res?.poll_state) this.state.poll_state = res.poll_state;
+          this.savedFlash = true;
+          setTimeout(() => (this.savedFlash = false), 1800);
+
+          if (prevItems !== undefined) {
+            const prevList = Object.entries(prevItems).map(([item_id, quantity]) => ({ item_id, quantity }));
+            pushToast('Vote saved', 'success', {
+              actionLabel: 'Undo',
+              onAction: () => this.saveVote(prevSkip ? { choice: 'skip' } : { items: prevList }),
+            });
+          } else {
+            pushToast('Vote saved', 'success');
+          }
+        } catch (e) {
+          this.selectedItems = prevItems || {};
+          this.isSkip = Boolean(prevSkip);
+          pushToast(e instanceof ApiError ? e.message : "Couldn't save, check your connection and try again", 'error');
+        }
+      },
+      tapItem(itemId) {
+        const key = String(itemId);
+        const prevItems = { ...this.selectedItems };
+        const prevSkip = this.isSkip;
+        const nextMap = { ...this.selectedItems };
+        if (nextMap[key]) delete nextMap[key];
+        else nextMap[key] = 1;
+        const items = Object.entries(nextMap).map(([item_id, quantity]) => ({ item_id, quantity }));
+        this.saveVote({ items }, prevItems, prevSkip);
+      },
+      stepQty(itemId, delta) {
+        const key = String(itemId);
+        const prevItems = { ...this.selectedItems };
+        const prevSkip = this.isSkip;
+        const cur = prevItems[key] || 1;
+        const next = cur + delta;
+        const nextMap = { ...prevItems };
+        if (next <= 0) delete nextMap[key];
+        else nextMap[key] = Math.min(5, next);
+        const items = Object.entries(nextMap).map(([item_id, quantity]) => ({ item_id, quantity }));
+        this.saveVote({ items }, prevItems, prevSkip);
+      },
+      useYesterday() {
+        const lo = this.state.last_order;
+        if (!lo) return;
+        const items = lo.items?.length ? lo.items : [{ item_id: lo.item_id, quantity: lo.quantity }];
+        this.saveVote({ items }, { ...this.selectedItems }, this.isSkip);
+      },
+      skipToday() {
+        this.saveVote({ choice: 'skip' }, { ...this.selectedItems }, this.isSkip);
+      },
+      async copyInviteLink() {
+        await copyText(this.inviteUrl);
+        this.copiedLink = true;
+        setTimeout(() => (this.copiedLink = false), 2000);
+      },
+      dismissSetup() {
+        localStorage.setItem(`chai_setup_done_${this.code}`, '1');
+        this.setupDismissed = true;
+      },
+      dismissIntro() {
+        localStorage.setItem(`chai_intro_done_${this.code}`, '1');
+        this.introDismissed = true;
+      },
+      async nudgeNonVoters() {
+        const remaining = this.totalMembers - this.votedCount;
+        const ok = await openConfirm({
+          title: 'Nudge people who haven’t voted?',
+          description: `Send a reminder email to the ${remaining} member(s) who haven't voted yet.`,
+          confirmLabel: 'Send reminder',
+        });
+        if (!ok) return;
+        try {
+          const res = await apiFetch(`/api/v1/groups/${this.code}/polls/${this.poll.id}/nudge/`, { method: 'POST' });
+          pushToast(`Sent reminder to ${res.nudged} member${res.nudged === 1 ? '' : 's'}`, 'success');
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : 'Could not send reminders', 'error');
+        }
+      },
+      async adminPost(url, body) {
+        try {
+          await apiFetch(url, {
+            method: 'POST',
+            idempotencyKey: `adm-${Date.now()}`,
+            body: body ? JSON.stringify(body) : undefined,
+          });
+          await this.refresh();
+          pushToast('Updated!', 'success');
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : "Couldn't update", 'error');
+        }
+      },
+      async closePoll() {
+        const orderedCount = this.members.filter((m) => m.has_voted && !m.is_skip).length;
+        const ok = await openConfirm({
+          title: 'Close poll & pick who pays?',
+          description: `This closes voting and picks today's payer from the ${orderedCount} people who ordered. You can't undo this.`,
+          confirmLabel: 'Close poll & pick who pays',
+        });
+        if (ok) await this.adminPost(`/api/v1/groups/${this.code}/polls/${this.poll.id}/close/`);
+      },
+      async cancelPoll() {
+        const ok = await openConfirm({
+          title: "Cancel today's poll?",
+          description: 'This cancels the poll for today with no payer or bill.',
+          confirmLabel: "Cancel today's poll",
+          destructive: true,
+        });
+        if (ok) await this.adminPost(`/api/v1/groups/${this.code}/polls/${this.poll.id}/skip/`);
+      },
+      async repickPayer() {
+        const ok = await openConfirm({
+          title: 'Re-pick today’s payer?',
+          description: 'This updates who pays for today and logs the change.',
+          confirmLabel: 'Re-pick payer',
+        });
+        if (ok) {
+          await this.adminPost(`/api/v1/groups/${this.code}/polls/${this.poll.id}/repick/`, {
+            mode: this.repickMode,
+            member_id: this.repickMemberId || null,
+            reason: this.repickReason,
+          });
+        }
+      },
+      async payAction(url) {
+        try {
+          await apiFetch(url, { method: 'POST' });
+          await this.refresh();
+          pushToast('Payment updated!', 'success');
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : "Couldn't update payment", 'error');
+        }
+      },
+    };
+  });
+});

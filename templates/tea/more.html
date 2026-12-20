@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}More · {{ group.name }} · ChaiRound{% endblock %}
+
+{% block content %}
+{% include "tea/_group_nav.html" with active_tab="more" %}
+<section class="retro-card stack">
+  <h1 class="font-display text-3xl" style="margin:0">More</h1>
+  <a href="/groups/{{ group.code }}/poll-times/" class="retro-ticket row-between" style="min-height:56px">
+    <div class="row">
+      <svg width="20" height="20"><use href="#icon-clock"/></svg>
+      <div>
+        <div class="font-bold text-lg">Poll times</div>
+        <div class="text-sm muted">Set when polls open and close each day</div>
+      </div>
+    </div>
+    <span class="font-bold">Open →</span>
+  </a>
+  <a href="/groups/{{ group.code }}/history/" class="retro-ticket row-between" style="min-height:56px">
+    <div class="row">
+      <svg width="20" height="20"><use href="#icon-dues"/></svg>
+      <div>
+        <div class="font-bold text-lg">History</div>
+        <div class="text-sm muted">Past bills, payers, and CSV export</div>
+      </div>
+    </div>
+    <span class="font-bold">Open →</span>
+  </a>
+  <a href="/groups/{{ group.code }}/settings/" class="retro-ticket row-between" style="min-height:56px">
+    <div class="row">
+      <svg width="20" height="20"><use href="#icon-user"/></svg>
+      <div>
+        <div class="font-bold text-lg">Group settings</div>
+        <div class="text-sm muted">Invite code, members, or leave group</div>
+      </div>
+    </div>
+    <span class="font-bold">Open →</span>
+  </a>
+</section>
+{% endblock %}

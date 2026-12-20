@@ -1,60 +1,31 @@
 {% extends "base.html" %}
-
-{% block title %}History — {{ group.name }} — ChaiRound{% endblock %}
+{% load static %}
+{% block title %}History · {{ group.name }} · ChaiRound{% endblock %}
 
 {% block content %}
-<div class="mt-2 space-y-5">
-  {% include "tea/_group_nav.html" with nav="history" %}
+{% include "tea/_group_nav.html" with active_tab="more" %}
+{{ initial_state|json_script:"page-state" }}
 
-  <section class="retro-card p-5 sm:p-6 space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h1 class="font-display text-3xl">History</h1>
-      {% if is_admin %}
-      <a href="{% url 'tea:group_history_csv' code=group.code %}" class="retro-btn retro-btn-teal px-4 py-2 text-base">Export CSV</a>
-      {% endif %}
+<section class="retro-card stack-sm" x-data="historyPage">
+  <div class="row-between">
+    <h1 class="font-display text-3xl" style="margin:0">History</h1>
+    <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="exportCsv()">Export CSV</button>
+  </div>
+  <template x-if="bills.length === 0">
+    <div class="retro-ticket text-center stack-sm">
+      <div class="font-bold">No past bills yet</div>
+      <p class="text-sm muted" style="margin:0">Completed polls and bills will appear here.</p>
     </div>
-
-    <div class="space-y-2.5">
-      {% for bill in bills %}
-      <div class="retro-ticket p-4 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div class="text-lg font-bold">{{ bill.poll.date }} — {{ bill.payer.display_name }} paid</div>
-          <div class="text-sm" style="color: var(--text-muted);">
-            Pick type: {{ bill.poll.payer_pick.get_kind_display|default:"-" }}
-          </div>
-        </div>
-        <span class="retro-badge" style="background-color: var(--mustard); color: #2B1A10;">Rs.{{ bill.total_amount }}</span>
-      </div>
-      {% empty %}
-      <p class="text-base" style="color: var(--text-muted);">No bills yet.</p>
-      {% endfor %}
+  </template>
+  <template x-for="(b, idx) in bills" :key="idx">
+    <div class="retro-ticket row-between">
+      <span><strong x-text="b.title"></strong> — <span x-text="b.payer"></span> paid</span>
+      <strong>Rs.<span x-text="b.total"></span></strong>
     </div>
-  </section>
+  </template>
+</section>
+{% endblock %}
 
-  <section class="retro-card p-5 sm:p-6 space-y-3">
-    <h2 class="text-xl font-bold">Member totals (consumed vs fronted)</h2>
-    <ul class="space-y-2 text-base">
-      {% for m in monthly_members %}
-      <li class="flex flex-wrap justify-between border-b border-dashed border-[var(--border-color)] pb-1.5">
-        <span class="font-semibold">{{ m.display_name }}</span>
-        <span>Consumed: <strong>Rs.{{ m.consumed|default:"0.00" }}</strong> · Fronted: <strong>Rs.{{ m.fronted|default:"0.00" }}</strong></span>
-      </li>
-      {% endfor %}
-    </ul>
-  </section>
-
-  {% if audit_logs %}
-  <section class="retro-card p-5 sm:p-6 space-y-3">
-    <h2 class="text-xl font-bold">Admin audit log</h2>
-    <ul class="space-y-1.5 text-sm">
-      {% for log in audit_logs %}
-      <li class="flex flex-wrap justify-between border-b border-dashed border-[var(--border-color)] pb-1">
-        <span><strong>{{ log.action }}</strong>: {{ log.detail }}</span>
-        <span style="color: var(--text-muted);">{{ log.created_at|date:"Y-m-d H:i" }}</span>
-      </li>
-      {% endfor %}
-    </ul>
-  </section>
-  {% endif %}
-</div>
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/history.js' %}"></script>
 {% endblock %}

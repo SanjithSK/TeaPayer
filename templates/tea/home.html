@@ -1,80 +1,98 @@
 {% extends "base.html" %}
-
-{% block title %}Your Tea Groups — ChaiRound{% endblock %}
+{% load static %}
+{% block title %}Today · ChaiRound{% endblock %}
 
 {% block content %}
-<div class="mt-4 space-y-6">
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <h1 class="font-display text-3xl sm:text-4xl" style="color: var(--text-main);">Your rounds</h1>
-    <a href="{% url 'tea:create_group' %}" class="retro-btn retro-btn-orange">
-      + Create group
-    </a>
-  </div>
+{{ initial_state|json_script:"page-state" }}
+<div class="stack" x-data="homePage">
+  <template x-for="a in announcements" :key="a.id">
+    <section class="retro-card" style="background-color:var(--mustard);color:#2B1A10">
+      <div class="font-bold text-lg" x-text="a.title"></div>
+      <p style="margin:0.25rem 0 0" x-text="a.message"></p>
+    </section>
+  </template>
 
-  {% if group_cards %}
-  <div class="grid grid-cols-1 gap-4">
-    {% for card in group_cards %}
-    <section class="retro-card p-5 sm:p-6 space-y-4">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div class="flex flex-wrap items-center gap-2 mb-1">
-            <span class="retro-badge" style="background-color: var(--surface-alt);">{{ card.group.code }}</span>
-            {% if card.poll %}
-              <span class="retro-badge" style="{% if card.poll.status == 'open' %}background-color: var(--teal); color: #FFF8E7;{% else %}background-color: var(--mustard); color: #2B1A10;{% endif %}">
-                Poll {{ card.poll.status }}
-              </span>
-            {% else %}
-              <span class="retro-badge">No poll today</span>
-            {% endif %}
+  <template x-if="pollCards.length > 0">
+    <div class="stack">
+      <template x-for="card in pollCards" :key="card.poll_id">
+        <section class="retro-card stack" x-data="{ get st() { return cardState(card); } }">
+          <div>
+            <div class="text-sm font-bold muted" x-text="card.group.name"></div>
+            <h1 class="font-display text-2xl" style="margin:0.15rem 0 0" x-text="card.title"></h1>
           </div>
-          <h2 class="text-2xl font-bold">{{ card.group.name }}</h2>
-        </div>
-
-        <a href="{% url 'tea:group_home' code=card.group.code %}" class="retro-btn {% if card.poll and card.poll.status == 'open' and not card.my_vote %}retro-btn-mustard{% else %}retro-btn-teal{% endif %}">
-          {% if card.poll and card.poll.status == 'open' %}Vote now{% else %}Open group{% endif %}
-        </a>
-      </div>
-
-      {% if card.pick %}
-      <div class="retro-ticket p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div class="text-base font-semibold">Today's payer: <strong>{{ card.pick.member.display_name }}</strong> ({{ card.pick.get_kind_display }})</div>
-          {% if card.my_line %}
-          <div class="text-base mt-1" style="color: var(--text-muted);">
-            {% if card.bill.payer_id == card.membership.id %}
-              Your share: Rs.{{ card.my_line.amount }} (auto-settled)
-            {% else %}
-              You owe {{ card.bill.payer.display_name }} <strong>Rs.{{ card.my_line.amount }}</strong> · {{ card.my_line.payment.get_status_display }}
-            {% endif %}
+          <div class="retro-ticket stack-sm">
+            <div class="text-lg font-bold" x-text="st.headline"></div>
+            <div class="text-sm muted" x-text="st.sub"></div>
           </div>
-          {% endif %}
-        </div>
-      </div>
-      {% endif %}
+          <div>
+            <a :href="'/groups/' + card.group.code + '/?poll=' + card.poll_id" class="retro-btn" :class="st.ctaClass" x-text="st.ctaLabel"></a>
+          </div>
+        </section>
+      </template>
+    </div>
+  </template>
 
-      <div class="flex flex-wrap gap-2 text-sm font-semibold">
-        <a href="{% url 'tea:group_fairness' code=card.group.code %}" class="underline px-1">Fairness</a> ·
-        <a href="{% url 'tea:group_unpaid' code=card.group.code %}" class="underline px-1">Unpaid bills</a> ·
-        <a href="{% url 'tea:group_history' code=card.group.code %}" class="underline px-1">History</a> ·
-        <a href="{% url 'tea:group_menu' code=card.group.code %}" class="underline px-1">Menu</a> ·
-        <a href="{% url 'tea:group_settings' code=card.group.code %}" class="underline px-1">Settings</a>
+  <template x-if="pollCards.length === 0">
+    <section class="retro-card text-center stack">
+      <div style="width:48px;height:48px;margin:0 auto;border-radius:14px;border:2px solid var(--border-color);background:var(--surface-alt);display:flex;align-items:center;justify-content:center">
+        <svg width="24" height="24"><use href="#icon-coffee"/></svg>
+      </div>
+      <h1 class="text-xl font-bold" style="margin:0">No poll today</h1>
+      <p class="muted" style="margin:0">No poll is open right now (weekend, holiday, or outside poll times).</p>
+      <div x-show="groups.length > 0">
+        <a :href="'/groups/' + groups[0]?.code + '/'" class="retro-btn retro-btn-teal" x-text="'Open ' + (groups[0]?.name || 'group')"></a>
       </div>
     </section>
-    {% endfor %}
-  </div>
-  {% else %}
-  <section class="retro-card p-6 space-y-3">
-    <h2 class="text-xl font-bold">No groups yet</h2>
-    <p class="text-base" style="color: var(--text-muted);">Create your office tea group or join one with an invite code below.</p>
-  </section>
-  {% endif %}
+  </template>
 
-  <section class="retro-card p-5">
-    <form method="post" action="{% url 'tea:join_group' %}" class="flex flex-col sm:flex-row gap-3">
-      {% csrf_token %}
-      <input type="text" name="invite_code" required placeholder="Enter group or invite code..." class="retro-input flex-1 px-4 py-3" />
-      <button type="submit" class="retro-btn retro-btn-mustard">Join group</button>
+  <section class="retro-card stack">
+    <div class="row-between">
+      <h2 class="text-xl font-bold" style="margin:0">Your groups</h2>
+      <button type="button" class="retro-btn retro-btn-sm retro-btn-primary" @click="showCreate = !showCreate">
+        <svg width="16" height="16"><use href="#icon-plus"/></svg> Create group
+      </button>
+    </div>
+
+    <form x-show="showCreate" x-cloak @submit.prevent="createGroup()" class="retro-ticket row">
+      <input x-model="groupName" required aria-label="Group name" placeholder="Group name (e.g. Office Tea)" class="retro-input" style="flex:1;min-width:180px" />
+      <button type="submit" :disabled="busy" class="retro-btn retro-btn-teal retro-btn-sm" x-text="busy ? 'Creating...' : 'Create'"></button>
+    </form>
+
+    <template x-if="groups.length > 0">
+      <div class="stack-sm">
+        <template x-for="g in groups" :key="g.code">
+          <div class="retro-ticket row-between">
+            <div>
+              <a :href="'/groups/' + g.code + '/'" class="text-lg font-bold underline" x-text="g.name"></a>
+              <div class="row text-sm muted" style="gap:0.5rem;margin-top:0.2rem">
+                <span>Invite code: <strong x-text="g.code"></strong></span>
+                <button type="button" @click="copyCode(g.code)" class="underline font-bold" style="background:transparent;border:0;color:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:4px">
+                  <svg width="14" height="14"><use :href="copiedCode === g.code ? '#icon-check' : '#icon-copy'"/></svg>
+                  <span x-text="copiedCode === g.code ? 'Copied!' : 'Copy'"></span>
+                </button>
+              </div>
+            </div>
+            <a :href="'/groups/' + g.code + '/'" class="retro-btn retro-btn-sm">Open →</a>
+          </div>
+        </template>
+      </div>
+    </template>
+
+    <template x-if="groups.length === 0">
+      <p class="text-sm muted" style="margin:0">You are not in a group yet. Create one above or join with an invite code below.</p>
+    </template>
+
+    <form @submit.prevent="joinGroup()" class="stack-sm" style="border-top:1px solid rgba(0,0,0,0.12);padding-top:0.75rem">
+      <label for="join-code-input" class="text-sm font-bold">Got an invite code or link from a friend?</label>
+      <div class="row">
+        <input id="join-code-input" x-model="inviteCode" required placeholder="Enter invite code" class="retro-input" style="flex:1;min-width:180px" />
+        <button type="submit" :disabled="busy" class="retro-btn retro-btn-teal retro-btn-sm">Join group</button>
+      </div>
     </form>
   </section>
 </div>
+{% endblock %}
+
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/home.js' %}"></script>
 {% endblock %}

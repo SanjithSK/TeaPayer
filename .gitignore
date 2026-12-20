@@ -4,13 +4,20 @@ venv/
 __pycache__/
 *.py[cod]
 *$py.class
+.pytest_cache/
+.coverage
+htmlcov/
 
 # Environment & Secrets
 .env
+.env.*
+!.env.example
 
-# Database & Static
+# Database, Media & Collected Static
 db.sqlite3
+*.sqlite3
 staticfiles/
+media/
 *.log
 
 # IDE / OS

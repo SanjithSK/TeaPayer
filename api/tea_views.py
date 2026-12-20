@@ -1,0 +1,1033 @@
+import csv
+import secrets
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal, InvalidOperation
+
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
+from django.conf import settings
+from django.core.validators import validate_email
+from django.db import transaction
+from django.db.models import Count, Q, Sum
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from analytics.models import Announcement, SiteConfig
+from core.email_service import queue_email
+from core.utils import generate_room_code, is_rate_limited, sanitize_text
+from tea.billing import generate_bill_for_poll
+from tea.models import (
+    AuditLog,
+    Bill,
+    BillLine,
+    CatalogSuggestion,
+    CycleMember,
+    Group,
+    GroupHiddenItem,
+    GroupHiddenShop,
+    GroupHoliday,
+    GroupIncludedShop,
+    GroupItemPrice,
+    Item,
+    Membership,
+    PayerPick,
+    Payment,
+    Poll,
+    PollSchedule,
+    Shop,
+    Vote,
+    VoteItem,
+)
+from tea.poll_service import (
+    build_poll_state,
+    close_poll_and_finalize,
+    compute_group_ledger,
+    create_poll_for_schedule,
+    get_effective_items_for_poll,
+    get_included_shop_ids_for_group,
+    make_upi_link_and_qr,
+    notify_poll_opened,
+)
+from tea.rotation import get_or_create_active_cycle, pick_payer_for_poll, repick_payer
+from .idempotency import idempotent_endpoint
+from .permissions import IsGroupAdmin, IsGroupMember
+
+
+def _broadcast_poll(poll: Poll, pick: PayerPick | None = None) -> None:
+    try:
+        channel_layer = get_channel_layer()
+        if not channel_layer:
+            return
+        state = build_poll_state(poll)
+        ws_group = f"tea_group_{poll.group.code}"
+        if pick is not None:
+            async_to_sync(channel_layer.group_send)(
+                ws_group,
+                {
+                    "type": "broadcast_payer_picked",
+                    "state": state,
+                    "pick": {
+                        "member_id": pick.member_id,
+                        "name": pick.member.display_name,
+                        "kind": pick.get_kind_display(),
+                        "spinner": pick.spinner_data,
+                    },
+                },
+            )
+        else:
+            async_to_sync(channel_layer.group_send)(
+                ws_group,
+                {"type": "broadcast_poll_state", "state": state},
+            )
+    except Exception:
+        pass
+
+
+def _ensure_due_polls_for_groups(group_ids: list[int]) -> None:
+    """Lazily open polls for active schedules within their open..close window (resilient when Celery Beat isn't running)."""
+    if not group_ids:
+        return
+    now = timezone.localtime(timezone.now())
+    today = now.date()
+    now_time = now.time()
+    schedules = PollSchedule.objects.filter(
+        group_id__in=group_ids,
+        active=True,
+        group__is_active=True,
+        open_time__lte=now_time,
+        close_time__gt=now_time,
+    ).select_related("group", "default_shop")
+    for schedule in schedules:
+        poll, created = create_poll_for_schedule(schedule, target_date=today)
+        if created and poll:
+            try:
+                notify_poll_opened(poll)
+            except Exception:
+                pass
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def home_api_view(request):
+    today = timezone.localdate()
+    memberships = list(
+        Membership.objects.filter(user=request.user, active=True, group__is_active=True)
+        .select_related("group")
+        .order_by("group__name")
+    )
+    group_ids = [m.group_id for m in memberships]
+    _ensure_due_polls_for_groups(group_ids)
+    membership_by_group = {m.group_id: m for m in memberships}
+
+    announcements = [
+        {"id": a.id, "title": a.title, "message": a.message}
+        for a in Announcement.objects.filter(
+            active=True, start_date__lte=today, end_date__gte=today
+        ).filter(Q(target_all=True) | Q(target_groups__id__in=group_ids)).distinct()
+    ]
+
+    today_polls = (
+        Poll.objects.filter(group_id__in=group_ids, date=today)
+        .select_related("group", "shop", "schedule")
+        .order_by("opens_at")
+    )
+    poll_cards = []
+    for poll in today_polls:
+        m = membership_by_group[poll.group_id]
+        my_vote = Vote.objects.filter(poll=poll, member=m).select_related("item").first()
+        pick = PayerPick.objects.filter(poll=poll).select_related("member__user__profile").first()
+        bill = Bill.objects.filter(poll=poll).first()
+        my_line = BillLine.objects.filter(bill=bill, member=m).select_related("payment").first() if bill else None
+        total_members = poll.group.memberships.filter(active=True).count()
+        voted_count = poll.votes.count()
+        all_settled = bool(
+            bill and not bill.lines.exclude(payment__status=Payment.Status.CONFIRMED).exists()
+        )
+        poll_cards.append(
+            {
+                "poll_id": poll.id,
+                "title": poll.display_title,
+                "status": poll.status,
+                "opens_at": poll.opens_at.isoformat(),
+                "closes_at": poll.closes_at.isoformat(),
+                "shop_name": poll.shop.name if poll.shop else "No shop",
+                "group": {"code": poll.group.code, "name": poll.group.name},
+                "voted_count": voted_count,
+                "total_members": total_members,
+                "all_settled": all_settled,
+                "my_vote": (
+                    {
+                        "is_skip": my_vote.is_skip,
+                        "item_name": (
+                            ", ".join(f"{it.name} × {q}" for it, q in my_vote.get_order_items())
+                            if not my_vote.is_skip
+                            else None
+                        ),
+                        "quantity": 1 if len(my_vote.get_order_items()) > 1 else my_vote.quantity,
+                    }
+                    if my_vote
+                    else None
+                ),
+                "payer": (
+                    {"name": pick.member.display_name, "kind": pick.get_kind_display()}
+                    if pick
+                    else None
+                ),
+                "my_bill": (
+                    {
+                        "amount": str(my_line.amount),
+                        "is_payer": bill.payer_id == m.id,
+                        "payer_name": bill.payer.display_name,
+                        "payment_status": my_line.payment.status if hasattr(my_line, "payment") else "pending",
+                    }
+                    if my_line and bill
+                    else None
+                ),
+            }
+        )
+
+    groups_data = [
+        {"code": m.group.code, "name": m.group.name, "role": m.role}
+        for m in memberships
+    ]
+    return Response({"announcements": announcements, "poll_cards": poll_cards, "groups": groups_data})
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+@idempotent_endpoint()
+def groups_list_create_api(request):
+    if request.method == "GET":
+        memberships = Membership.objects.filter(
+            user=request.user, active=True, group__is_active=True
+        ).select_related("group")
+        return Response(
+            [
+                {"code": m.group.code, "name": m.group.name, "role": m.role}
+                for m in memberships
+            ]
+        )
+
+    name = sanitize_text(request.data.get("name", ""), max_length=80)
+    if len(name) < 2:
+        return Response(
+            {"code": "validation_error", "detail": "Group name must be at least 2 characters.", "fields": {"name": ["Must be at least 2 characters."]}},
+            status=400,
+        )
+
+    weekdays_list = request.data.get("weekdays") or ["0", "1", "2", "3", "4"]
+    active_weekdays = ",".join(str(w) for w in weekdays_list if str(w) in {"0", "1", "2", "3", "4", "5", "6"}) or "0,1,2,3,4"
+    try:
+        open_t = time.fromisoformat(request.data.get("poll_open_time", "15:15"))
+        close_t = time.fromisoformat(request.data.get("poll_close_time", "15:45"))
+    except ValueError:
+        open_t, close_t = time(15, 15), time(15, 45)
+
+    code = generate_room_code()
+    while Group.objects.filter(code=code).exists():
+        code = generate_room_code()
+
+    with transaction.atomic():
+        group = Group.objects.create(
+            code=code,
+            name=name,
+            active_weekdays=active_weekdays,
+            poll_open_time=open_t,
+            poll_close_time=close_t,
+            created_by=request.user,
+        )
+        Membership.objects.create(group=group, user=request.user, role=Membership.Role.ADMIN)
+        PollSchedule.objects.create(
+            group=group, name="Daily tea", weekdays=active_weekdays, open_time=open_t, close_time=close_t
+        )
+        get_or_create_active_cycle(group)
+
+    return Response({"code": group.code, "name": group.name}, status=status.HTTP_201_CREATED)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def join_group_api(request):
+    code_input = (request.data.get("invite_code") or "").strip()
+    group = Group.objects.filter(invite_code=code_input, invite_enabled=True, is_active=True).first()
+    if not group:
+        group = Group.objects.filter(code=code_input.upper(), invite_enabled=True, is_active=True).first()
+    if not group:
+        return Response({"code": "invalid_invite", "detail": "Invalid or disabled invite code.", "fields": {"invite_code": ["Invalid code."]}}, status=404)
+
+    with transaction.atomic():
+        m, created = Membership.objects.get_or_create(
+            group=group, user=request.user, defaults={"role": Membership.Role.MEMBER, "active": True}
+        )
+        if not created and not m.active:
+            m.active = True
+            m.left_at = None
+            m.joined_at = timezone.now()
+            m.save(update_fields=["active", "left_at", "joined_at"])
+        get_or_create_active_cycle(group)
+
+    return Response({"code": group.code, "name": group.name})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def group_today_api(request, code: str):
+    group = request.tea_group
+    membership = request.tea_membership
+    today = timezone.localdate()
+    _ensure_due_polls_for_groups([group.id])
+
+    today_polls = list(
+        Poll.objects.filter(group=group, date=today)
+        .select_related("shop", "schedule")
+        .order_by("opens_at", "id")
+    )
+    poll_id_param = request.GET.get("poll")
+    poll = None
+    if poll_id_param and str(poll_id_param).isdigit():
+        poll = next((p for p in today_polls if p.id == int(poll_id_param)), None)
+    if not poll:
+        poll = next((p for p in today_polls if p.status == Poll.Status.OPEN), None) or (today_polls[-1] if today_polls else None)
+
+    poll_state = build_poll_state(poll) if poll else None
+    my_vote = Vote.objects.filter(poll=poll, member=membership).first() if poll else None
+    last_order = (
+        Vote.objects.filter(member=membership, is_skip=False, item__isnull=False)
+        .select_related("item")
+        .order_by("-updated_at")
+        .first()
+    )
+
+    bill_data = None
+    if poll:
+        bill = Bill.objects.filter(poll=poll).select_related("payer__user__profile").first()
+        if bill:
+            lines = list(bill.lines.select_related("member__user__profile", "payment").order_by("member__joined_at"))
+            my_line = next((ln for ln in lines if ln.member_id == membership.id), None)
+            upi_url, upi_qr_svg = "", ""
+            if my_line and bill.payer_id != membership.id:
+                payer_prof = getattr(bill.payer.user, "profile", None)
+                if payer_prof and payer_prof.upi_id:
+                    upi_url, upi_qr_svg = make_upi_link_and_qr(
+                        payer_prof.upi_id, bill.payer.display_name, my_line.amount, f"ChaiRound {group.name} {poll.date}"
+                    )
+            bill_data = {
+                "id": bill.id,
+                "total_amount": str(bill.total_amount),
+                "is_locked": bill.is_locked,
+                "payer_id": bill.payer_id,
+                "payer_name": bill.payer.display_name,
+                "is_payer": bill.payer_id == membership.id,
+                "my_amount": str(my_line.amount) if my_line else None,
+                "my_payment_id": my_line.payment.id if my_line and hasattr(my_line, "payment") else None,
+                "my_payment_status": my_line.payment.status if my_line and hasattr(my_line, "payment") else None,
+                "upi_url": upi_url,
+                "upi_qr_svg": upi_qr_svg,
+                "lines": [
+                    {
+                        "member_id": ln.member_id,
+                        "member_name": ln.member.display_name,
+                        "item_name": ln.item_name_snapshot,
+                        "quantity": ln.quantity,
+                        "amount": str(ln.amount),
+                        "payment_id": ln.payment.id if hasattr(ln, "payment") else None,
+                        "payment_status": ln.payment.status if hasattr(ln, "payment") else "pending",
+                    }
+                    for ln in lines
+                ],
+            }
+
+    active_members_qs = group.memberships.filter(active=True).select_related("user__profile")
+    admin_names = [m.display_name for m in active_members_qs if m.role == Membership.Role.ADMIN]
+    has_shop = bool(get_included_shop_ids_for_group(group)) or bool(group.default_shop_id)
+    has_items = Item.objects.visible_to(group).filter(active=True).exists()
+    has_schedule = group.schedules.filter(active=True).exists()
+    member_count = active_members_qs.count()
+
+    return Response(
+        {
+            "group": {"code": group.code, "name": group.name, "invite_code": group.invite_code, "rotation_scope": group.rotation_scope},
+            "is_admin": membership.role == Membership.Role.ADMIN,
+            "admin_names": admin_names,
+            "my_member_id": membership.id,
+            "setup_progress": {
+                "has_shop": has_shop,
+                "has_items": has_items,
+                "has_schedule": has_schedule,
+                "has_friends": member_count > 1,
+            },
+            "today_polls": [{"id": p.id, "title": p.display_title, "status": p.status} for p in today_polls],
+            "schedules": [{"id": s.id, "name": s.name} for s in group.schedules.filter(active=True)],
+            "poll_state": poll_state,
+            "my_vote": (
+                {"choice": "skip" if my_vote.is_skip else str(my_vote.item_id), "quantity": my_vote.quantity}
+                if my_vote
+                else None
+            ),
+            "my_order": (
+                {
+                    "is_skip": my_vote.is_skip,
+                    "items": [{"item_id": str(it.id), "quantity": q} for it, q in my_vote.get_order_items()],
+                }
+                if my_vote
+                else None
+            ),
+            "last_order": (
+                {
+                    "item_id": str(last_order.item_id),
+                    "item_name": (
+                        ", ".join(f"{it.name} × {q}" for it, q in last_order.get_order_items())
+                        or last_order.item.name
+                    ),
+                    "quantity": last_order.quantity,
+                    "items": [{"item_id": str(it.id), "quantity": q} for it, q in last_order.get_order_items()],
+                }
+                if last_order and last_order.item
+                else None
+            ),
+            "bill": bill_data,
+            "active_members": [{"id": m.id, "name": m.display_name} for m in active_members_qs],
+        }
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+@idempotent_endpoint()
+def cast_vote_api(request, code: str, poll_id: int):
+    group = request.tea_group
+    membership = request.tea_membership
+    poll = get_object_or_404(Poll, id=poll_id, group=group, status=Poll.Status.OPEN)
+
+    if is_rate_limited(f"vote:{poll.id}:{membership.id}", limit=25, window_seconds=30):
+        return Response({"code": "rate_limited", "detail": "Too many vote updates.", "fields": {}}, status=429)
+
+    items_payload = request.data.get("items")
+    choice = str(request.data.get("choice", ""))
+
+    if choice == "skip":
+        vote, _ = Vote.objects.update_or_create(
+            poll=poll, member=membership, defaults={"item": None, "quantity": 1, "is_skip": True}
+        )
+        vote.vote_items.all().delete()
+    elif isinstance(items_payload, list):
+        if len(items_payload) == 0:
+            Vote.objects.filter(poll=poll, member=membership).delete()
+        else:
+            valid_ids = {it["id"] for it in get_effective_items_for_poll(poll)}
+            parsed: list[tuple[Item, int]] = []
+            seen_ids: set[int] = set()
+            for entry in items_payload:
+                try:
+                    iid = int(entry.get("item_id"))
+                    q = max(1, min(5, int(entry.get("quantity", 1))))
+                except (TypeError, ValueError, AttributeError):
+                    return Response({"code": "validation_error", "detail": "Invalid item or quantity.", "fields": {}}, status=400)
+                if iid not in valid_ids:
+                    return Response({"code": "invalid_item", "detail": "Item is not available in this poll.", "fields": {}}, status=400)
+                if iid not in seen_ids:
+                    seen_ids.add(iid)
+                    parsed.append((Item.objects.get(id=iid), q))
+            first_item, first_qty = parsed[0]
+            vote, _ = Vote.objects.update_or_create(
+                poll=poll,
+                member=membership,
+                defaults={"item": first_item, "quantity": first_qty, "is_skip": False},
+            )
+            vote.vote_items.all().delete()
+            VoteItem.objects.bulk_create([VoteItem(vote=vote, item=it, quantity=q) for it, q in parsed])
+    else:
+        try:
+            item_id = int(choice)
+            qty = max(1, min(5, int(request.data.get("quantity", 1))))
+        except (TypeError, ValueError):
+            return Response({"code": "validation_error", "detail": "Invalid item or quantity.", "fields": {}}, status=400)
+        valid_ids = {it["id"] for it in get_effective_items_for_poll(poll)}
+        if item_id not in valid_ids:
+            return Response({"code": "invalid_item", "detail": "Item is not available in this poll.", "fields": {}}, status=400)
+        item = Item.objects.get(id=item_id)
+        vote, _ = Vote.objects.update_or_create(
+            poll=poll, member=membership, defaults={"item": item, "quantity": qty, "is_skip": False}
+        )
+        vote.vote_items.all().delete()
+        VoteItem.objects.create(vote=vote, item=item, quantity=qty)
+
+    _broadcast_poll(poll)
+    return Response({"poll_state": build_poll_state(poll)})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupAdmin])
+@idempotent_endpoint()
+def poll_open_api(request, code: str):
+    group = request.tea_group
+    today = timezone.localdate()
+    sched_id = request.data.get("schedule_id")
+    schedule = (
+        group.schedules.filter(id=int(sched_id)).first()
+        if sched_id and str(sched_id).isdigit()
+        else group.schedules.filter(active=True).first()
+    )
+    if not schedule:
+        schedule = PollSchedule.objects.create(
+            group=group, name="Daily tea", weekdays=group.active_weekdays,
+            open_time=group.poll_open_time, close_time=group.poll_close_time, default_shop=group.default_shop
+        )
+    GroupHoliday.objects.filter(group=group, date=today).filter(Q(schedule__isnull=True) | Q(schedule=schedule)).delete()
+    tz = timezone.get_current_timezone()
+    now = timezone.localtime(timezone.now())
+    close_dt = timezone.make_aware(datetime.combine(today, schedule.close_time), tz)
+    if close_dt <= now:
+        close_dt = now + timedelta(minutes=30)
+    poll, created = Poll.objects.get_or_create(
+        schedule=schedule, date=today,
+        defaults={"group": group, "shop": schedule.default_shop or group.default_shop, "status": Poll.Status.OPEN, "opens_at": now, "closes_at": close_dt},
+    )
+    if created:
+        notify_poll_opened(poll)
+    return Response({"poll_id": poll.id, "poll_state": build_poll_state(poll)})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupAdmin])
+@idempotent_endpoint()
+def poll_close_api(request, code: str, poll_id: int):
+    group = request.tea_group
+    poll = get_object_or_404(Poll, id=poll_id, group=group)
+    pick, _ = close_poll_and_finalize(poll)
+    if pick:
+        _broadcast_poll(poll, pick=pick)
+    return Response({"poll_state": build_poll_state(poll)})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupAdmin])
+def poll_extend_api(request, code: str, poll_id: int):
+    group = request.tea_group
+    poll = get_object_or_404(Poll, id=poll_id, group=group, status=Poll.Status.OPEN)
+    poll.closes_at = max(poll.closes_at, timezone.now()) + timedelta(minutes=15)
+    poll.save(update_fields=["closes_at"])
+    _broadcast_poll(poll)
+    return Response({"poll_state": build_poll_state(poll)})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupAdmin])
+def poll_skip_api(request, code: str, poll_id: int):
+    group = request.tea_group
+    poll = get_object_or_404(Poll, id=poll_id, group=group)
+    if poll.schedule:
+        GroupHoliday.objects.get_or_create(group=group, schedule=poll.schedule, date=poll.date, defaults={"reason": "Skipped by admin", "skipped_manually": True})
+    if poll.status == Poll.Status.OPEN:
+        poll.status = Poll.Status.SKIPPED
+        poll.save(update_fields=["status"])
+    return Response({"ok": True})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupAdmin])
+def poll_nudge_api(request, code: str, poll_id: int):
+    group = request.tea_group
+    poll = get_object_or_404(Poll, id=poll_id, group=group, status=Poll.Status.OPEN)
+    if is_rate_limited(f"nudge:{poll.id}", limit=1, window_seconds=300):
+        return Response({"code": "rate_limited", "detail": "You already nudged everyone recently. Please wait 5 minutes.", "fields": {}}, status=429)
+
+    voted_ids = set(poll.votes.values_list("member_id", flat=True))
+    site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
+    poll_url = f"{site_url}/g/{group.code}/?poll={poll.id}"
+    nudged = 0
+    for m in group.memberships.filter(active=True).select_related("user__profile"):
+        if m.id in voted_ids:
+            continue
+        prof = getattr(m.user, "profile", None)
+        if prof and (not prof.email_poll_reminder or prof.is_deleted):
+            continue
+        if m.user.email:
+            queue_email(
+                m.user.email,
+                f"ChaiRound: Vote for {poll.display_title} ({group.name})",
+                f"Quick nudge! {poll.display_title} for {group.name} is still open.\n\nVote now: {poll_url}",
+                email_type="reminder",
+            )
+            nudged += 1
+    return Response({"nudged": nud})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupAdmin])
+def poll_repick_api(request, code: str, poll_id: int):
+    group = request.tea_group
+    poll = get_object_or_404(Poll, id=poll_id, group=group, status=Poll.Status.CLOSED)
+    mode = request.data.get("mode", "mark_absent")
+    reason = sanitize_text(request.data.get("reason", ""), max_length=200)
+    try:
+        if mode == "manual":
+            target = get_object_or_404(Membership, id=int(request.data.get("manual_member_id", 0)), group=group, active=True)
+            bill = Bill.objects.filter(poll=poll).first()
+            if bill and bill.is_locked:
+                raise ValueError("Cannot change payer after a payment is confirmed.")
+            if bill:
+                bill.delete()
+            PayerPick.objects.filter(poll=poll).delete()
+            pick = pick_payer_for_poll(poll, manual_member=target, actor=request.user, reason=reason)
+            if pick:
+                generate_bill_for_poll(poll)
+            AuditLog.objects.create(group=group, actor=request.user, action="manual_payer", detail=f"Payer={target.display_name}, reason={reason}")
+        else:
+            pick = repick_payer(poll, mode=mode, actor=request.user, reason=reason)
+        if pick:
+            _broadcast_poll(poll, pick=pick)
+        return Response({"poll_state": build_poll_state(poll)})
+    except ValueError as exc:
+        return Response({"code": "conflict", "detail": str(exc), "fields": {}}, status=409)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def payment_mark_paid_api(request, code: str, payment_id: int):
+    group = request.tea_group
+    membership = request.tea_membership
+    payment = get_object_or_404(Payment, id=payment_id, bill_line__bill__group=group, bill_line__member=membership)
+    if payment.status == Payment.Status.PENDING:
+        payment.status = Payment.Status.MARKED_PAID
+        payment.method = str(request.data.get("method", "upi"))[:16]
+        payment.marked_by = request.user
+        payment.marked_at = timezone.now()
+        payment.save(update_fields=["status", "method", "marked_by", "marked_at"])
+        _broadcast_poll(payment.bill_line.bill.poll)
+    return Response({"status": payment.status})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+@idempotent_endpoint()
+def payment_confirm_api(request, code: str, payment_id: int):
+    group = request.tea_group
+    membership = request.tea_membership
+    payment = get_object_or_404(Payment, id=payment_id, bill_line__bill__group=group)
+    bill = payment.bill_line.bill
+    if bill.payer_id != membership.id and membership.role != Membership.Role.ADMIN:
+        return Response({"code": "forbidden", "detail": "Only today's payer or a group admin can confirm.", "fields": {}}, status=403)
+    payment.status = Payment.Status.CONFIRMED
+    payment.marked_by = request.user
+    payment.marked_at = timezone.now()
+    payment.save(update_fields=["status", "marked_by", "marked_at"])
+    if bill.payer_id != payment.bill_line.member_id and not bill.is_locked:
+        bill.is_locked = True
+        bill.save(update_fields=["is_locked"])
+    _broadcast_poll(bill.poll)
+    return Response({"status": payment.status})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def payment_confirm_all_api(request, code: str, bill_id: int):
+    group = request.tea_group
+    membership = request.tea_membership
+    bill = get_object_or_404(Bill, id=bill_id, group=group)
+    if bill.payer_id != membership.id and membership.role != Membership.Role.ADMIN:
+        return Response({"code": "forbidden", "detail": "Only today's payer or a group admin can confirm.", "fields": {}}, status=403)
+    Payment.objects.filter(bill_line__bill=bill).exclude(status=Payment.Status.CONFIRMED).update(
+        status=Payment.Status.CONFIRMED, marked_by=request.user, marked_at=timezone.now()
+    )
+    if bill.lines.exclude(member_id=bill.payer_id).exists() and not bill.is_locked:
+        bill.is_locked = True
+        bill.save(update_fields=["is_locked"])
+    _broadcast_poll(bill.poll)
+    return Response({"ok": True})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def payment_remind_api(request, code: str, payment_id: int):
+    group = request.tea_group
+    membership = request.tea_membership
+    payment = get_object_or_404(Payment, id=payment_id, bill_line__bill__group=group)
+    bill = payment.bill_line.bill
+    if bill.payer_id != membership.id and membership.role != Membership.Role.ADMIN:
+        return Response({"code": "forbidden", "detail": "Only payer or admin can send reminders.", "fields": {}}, status=403)
+    today = timezone.localdate()
+    if payment.last_reminded_on == today:
+        return Response({"code": "rate_limited", "detail": "Already reminded today.", "fields": {}}, status=429)
+    debtor = payment.bill_line.member.user
+    if debtor.email:
+        queue_email(
+            debtor.email,
+            f"ChaiRound Reminder: Rs.{payment.bill_line.amount} due for {group.name}",
+            f"You owe {bill.payer.display_name} Rs.{payment.bill_line.amount} for {group.name} ({bill.poll.date}).",
+            email_type="reminder",
+        )
+        payment.last_reminded_on = today
+        payment.save(update_fields=["last_reminded_on"])
+    return Response({"ok": True})
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def schedules_api(request, code: str):
+    group = request.tea_group
+    membership = request.tea_membership
+    cfg = SiteConfig.get_solo()
+
+    if request.method == "POST":
+        if membership.role != Membership.Role.ADMIN:
+            return Response({"code": "forbidden", "detail": "Admin only.", "fields": {}}, status=403)
+        action = request.data.get("action", "create")
+        if action == "create":
+            if group.schedules.count() >= cfg.max_schedules_per_group:
+                return Response({"code": "limit", "detail": f"Max {cfg.max_schedules_per_group} schedules.", "fields": {}}, status=400)
+            name = sanitize_text(request.data.get("name", ""), max_length=60) or "Tea time"
+            weekdays = ",".join(str(w) for w in (request.data.get("weekdays") or ["0", "1", "2", "3", "4"]) if str(w) in {"0", "1", "2", "3", "4", "5", "6"})
+            try:
+                open_t = time.fromisoformat(request.data.get("open_time", "15:15"))
+                close_t = time.fromisoformat(request.data.get("close_time", "15:45"))
+            except ValueError:
+                return Response({"code": "validation_error", "detail": "Invalid time format.", "fields": {"open_time": ["Enter valid times."]}}, status=400)
+            if close_t <= open_t:
+                return Response({"code": "validation_error", "detail": "Close time must be after open time.", "fields": {"close_time": ["Close time must be after open time."]}}, status=400)
+            rem = max(1, min(60, int(request.data.get("reminder_minutes", 10) or 10)))
+            shop_id = request.data.get("default_shop_id")
+            shop = Shop.objects.visible_to(group).filter(id=int(shop_id)).first() if shop_id else group.default_shop
+            sched = PollSchedule.objects.create(
+                group=group, name=name, weekdays=weekdays, open_time=open_t, close_time=close_t, reminder_minutes=rem, default_shop=shop
+            )
+            allowed = request.data.get("allowed_items") or []
+            if allowed:
+                sched.allowed_items.set(Item.objects.visible_to(group).filter(id__in=allowed))
+        elif action == "toggle":
+            sched = get_object_or_404(PollSchedule, id=int(request.data.get("schedule_id", 0)), group=group)
+            sched.active = not sched.active
+            sched.save(update_fields=["active"])
+        elif action == "delete":
+            get_object_or_404(PollSchedule, id=int(request.data.get("schedule_id", 0)), group=group).delete()
+        elif action == "rotation_scope":
+            scope = request.data.get("rotation_scope", Group.RotationScope.SHARED)
+            if scope in dict(Group.RotationScope.choices):
+                group.rotation_scope = scope
+                group.save(update_fields=["rotation_scope"])
+
+    return Response(
+        {
+            "rotation_scope": group.rotation_scope,
+            "max_schedules": cfg.max_schedules_per_group,
+            "schedules": [
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "active": s.active,
+                    "weekdays": s.weekdays,
+                    "open_time": s.open_time.strftime("%H:%M"),
+                    "close_time": s.close_time.strftime("%H:%M"),
+                    "reminder_minutes": s.reminder_minutes,
+                    "default_shop_id": s.default_shop_id,
+                    "default_shop_name": s.default_shop.name if s.default_shop else None,
+                }
+                for s in group.schedules.select_related("default_shop").all()
+            ],
+            "shops": [{"id": sh.id, "name": sh.name, "is_common": sh.is_common} for sh in Shop.objects.visible_to(group)],
+        }
+    )
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def menu_api(request, code: str):
+    group = request.tea_group
+    membership = request.tea_membership
+    warning = ""
+
+    if request.method == "POST":
+        if membership.role != Membership.Role.ADMIN:
+            return Response({"code": "forbidden", "detail": "Admin only.", "fields": {}}, status=403)
+        action = request.data.get("action")
+        if action == "create_shop":
+            name = sanitize_text(request.data.get("name", ""), max_length=80)
+            force = bool(request.data.get("confirm_duplicate"))
+            if not force and Shop.objects.filter(group__isnull=True, name__iexact=name, is_deleted=False).exists():
+                return Response({"code": "duplicate_warning", "detail": f"'{name}' exists in Common catalog. Confirm to add anyway.", "fields": {}}, status=409)
+            Shop.objects.create(group=group, name=name, city_area=sanitize_text(request.data.get("city_area", ""), max_length=100))
+        elif action == "add_item":
+            shop_val = request.data.get("shop_id")
+            if shop_val == "__new__":
+                sh = Shop.objects.create(group=group, name=sanitize_text(request.data.get("new_shop_name", ""), max_length=80))
+            else:
+                sh = get_object_or_404(Shop.objects.visible_to(group, include_inactive=True), id=int(shop_val))
+            name = sanitize_text(request.data.get("name", ""), max_length=80)
+            force = bool(request.data.get("confirm_duplicate"))
+            if not force and Item.objects.filter(group__isnull=True, name__iexact=name, is_deleted=False).exists():
+                return Response({"code": "duplicate_warning", "detail": f"'{name}' exists in Common catalog. Confirm to add anyway.", "fields": {}}, status=409)
+            Item.objects.create(
+                shop=sh, group=group, name=name,
+                category=request.data.get("category", Item.Category.TEA),
+                price=Decimal(str(request.data.get("price", "0"))),
+                active=bool(request.data.get("active", True)),
+            )
+        elif action == "update_price":
+            it = get_object_or_404(Item, id=int(request.data.get("item_id")), group=group)
+            it.price = Decimal(str(request.data.get("price")))
+            it.save(update_fields=["price"])
+        elif action == "delete_item":
+            it = get_object_or_404(Item, id=int(request.data.get("item_id")), group=group)
+            if Vote.objects.filter(item=it).exists() or BillLine.objects.filter(item_name_snapshot=it.name, bill__group=group).exists():
+                it.is_deleted = True
+                it.active = False
+                it.save(update_fields=["is_deleted", "active"])
+            else:
+                it.delete()
+        elif action == "toggle_hide_item":
+            it = get_object_or_404(Item, id=int(request.data.get("item_id")), group__isnull=True)
+            obj = GroupHiddenItem.objects.filter(group=group, item=it).first()
+            if obj:
+                obj.delete()
+            else:
+                GroupHiddenItem.objects.create(group=group, item=it)
+        elif action == "set_price_override":
+            it = get_object_or_404(Item, id=int(request.data.get("item_id")), group__isnull=True)
+            raw = str(request.data.get("price", "")).strip()
+            if not raw:
+                GroupItemPrice.objects.filter(group=group, item=it).delete()
+            else:
+                GroupItemPrice.objects.update_or_create(group=group, item=it, defaults={"price": Decimal(raw)})
+        elif action == "suggest_item":
+            it = get_object_or_404(Item, id=int(request.data.get("item_id")), group=group)
+            CatalogSuggestion.objects.create(
+                group=group, submitted_by=request.user, kind=CatalogSuggestion.Kind.ITEM,
+                source_shop=it.shop, source_item=it, name=it.name, category=it.category, price=it.price,
+            )
+        elif action == "set_default_shop":
+            raw_shop_id = request.data.get("shop_id")
+            if raw_shop_id in (None, "", "null"):
+                group.default_shop = None
+                group.save(update_fields=["default_shop"])
+            else:
+                sh = get_object_or_404(Shop.objects.visible_to(group, include_inactive=True), id=int(raw_shop_id))
+                group.default_shop = sh
+                group.save(update_fields=["default_shop"])
+                Poll.objects.filter(group=group, status=Poll.Status.OPEN, shop__isnull=True).update(shop=sh)
+        elif action == "toggle_include_shop":
+            sh = get_object_or_404(Shop.objects.visible_to(group, include_inactive=True), id=int(request.data.get("shop_id")))
+            if sh.group_id == group.id:
+                # Private shop: included by default -> toggle via GroupHiddenShop
+                obj, created = GroupHiddenShop.objects.get_or_create(group=group, shop=sh)
+                if not created:
+                    obj.delete()
+            else:
+                # Common shop: excluded by default -> toggle via GroupIncludedShop
+                GroupHiddenShop.objects.filter(group=group, shop=sh).delete()
+                obj, created = GroupIncludedShop.objects.get_or_create(group=group, shop=sh)
+                if not created:
+                    obj.delete()
+        elif action == "add_starter_items":
+            sh = Shop.objects.filter(group=group, active=True).first()
+            if not sh:
+                sh = Shop.objects.create(group=group, name=f"{group.name} Tea Stall")
+            starters = [
+                ("Chai", Item.Category.TEA, Decimal("10.00")),
+                ("Black tea", Item.Category.TEA, Decimal("12.00")),
+                ("Coffee", Item.Category.COFFEE, Decimal("20.00")),
+                ("Snack", Item.Category.SNACKS, Decimal("15.00")),
+            ]
+            for sname, scat, sprice in starters:
+                if not Item.objects.filter(group=group, shop=sh, name__iexact=sname, is_deleted=False).exists():
+                    Item.objects.create(shop=sh, group=group, name=sname, category=scat, price=sprice, active=True)
+
+    hidden_items = set(GroupHiddenItem.objects.filter(group=group).values_list("item_id", flat=True))
+    included_shop_ids = set(get_included_shop_ids_for_group(group))
+    overrides = {gp.item_id: str(gp.price) for gp in GroupItemPrice.objects.filter(group=group)}
+    shops = Shop.objects.visible_to(group, include_inactive=True)
+    items = Item.objects.visible_to(group, include_inactive=True).select_related("shop")
+
+    return Response(
+        {
+            "default_shop_id": group.default_shop_id,
+            "shops": [
+                {"id": s.id, "name": s.name, "city_area": s.city_area, "is_common": s.is_common, "is_included": s.id in included_shop_ids}
+                for s in shops
+            ],
+            "items": [
+                {
+                    "id": it.id,
+                    "name": it.name,
+                    "category": it.category,
+                    "shop_id": it.shop_id,
+                    "shop_name": it.shop.name,
+                    "price": str(it.price),
+                    "override_price": overrides.get(it.id),
+                    "is_common": it.is_common,
+                    "is_hidden": it.id in hidden_items,
+                    "active": it.active,
+                }
+                for it in items
+            ],
+            "warning": warning,
+        }
+    )
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def fairness_api(request, code: str):
+    group = request.tea_group
+    membership = request.tea_membership
+    if request.method == "POST":
+        if membership.role != Membership.Role.ADMIN:
+            return Response({"code": "forbidden", "detail": "Admin only.", "fields": {}}, status=403)
+        target = get_object_or_404(Membership, id=int(request.data.get("member_id")), group=group)
+        target.catchup_turns = max(0, int(request.data.get("catchup_turns", 0)))
+        target.priority_flag = bool(request.data.get("priority_flag"))
+        target.priority_flag_at = timezone.now() if target.priority_flag else None
+        target.save(update_fields=["catchup_turns", "priority_flag", "priority_flag_at"])
+        cycle = get_or_create_active_cycle(group)
+        CycleMember.objects.filter(cycle=cycle, member=target).update(excused=bool(request.data.get("excused")))
+        AuditLog.objects.create(group=group, actor=request.user, action="edit_fairness_flags", detail=target.display_name)
+
+    cycle = get_or_create_active_cycle(group)
+    entries = cycle.cycle_members.select_related("member__user__profile", "paid_poll").filter(member__active=True)
+    all_time = (
+        Membership.objects.filter(group=group)
+        .select_related("user__profile")
+        .annotate(times_paid=Count("fronted_bills", distinct=True), total_fronted=Sum("fronted_bills__total_amount"))
+    )
+    return Response(
+        {
+            "cycle_number": cycle.number,
+            "entries": [
+                {
+                    "member_id": cm.member_id,
+                    "name": cm.member.display_name,
+                    "paid": cm.paid_poll is not None,
+                    "paid_date": cm.paid_poll.date.isoformat() if cm.paid_poll else None,
+                    "excused": cm.excused,
+                    "catchup_turns": cm.member.catchup_turns,
+                    "priority_flag": cm.member.priority_flag,
+                }
+                for cm in entries
+            ],
+            "all_time": [
+                {"name": m.display_name, "times_paid": m.times_paid, "total_fronted": str(m.total_fronted or "0.00")}
+                for m in all_time
+            ],
+        }
+    )
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def unpaid_api(request, code: str):
+    group = request.tea_group
+    ledger = compute_group_ledger(group)
+    unpaid = (
+        Payment.objects.filter(bill_line__bill__group=group, status__in=[Payment.Status.PENDING, Payment.Status.MARKED_PAID])
+        .select_related("bill_line__bill__poll", "bill_line__bill__payer__user__profile", "bill_line__member__user__profile")
+    )
+    return Response(
+        {
+            "ledger": [
+                {"debtor": r["debtor"].display_name, "creditor": r["creditor"].display_name, "amount": str(r["amount"]), "count": r["count"]}
+                for r in ledger
+            ],
+            "items": [
+                {
+                    "payment_id": p.id,
+                    "date": p.bill_line.bill.poll.date.isoformat(),
+                    "member_id": p.bill_line.member_id,
+                    "member_name": p.bill_line.member.display_name,
+                    "payer_id": p.bill_line.bill.payer_id,
+                    "payer_name": p.bill_line.bill.payer.display_name,
+                    "amount": str(p.bill_line.amount),
+                    "status": p.status,
+                    "reminded_today": p.last_reminded_on == timezone.localdate(),
+                }
+                for p in unpaid
+            ],
+        }
+    )
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def history_api(request, code: str):
+    group = request.tea_group
+    if request.GET.get("export") == "csv" and request.tea_membership.role == Membership.Role.ADMIN:
+        resp = HttpResponse(content_type="text/csv")
+        resp["Content-Disposition"] = f'attachment; filename="chairound-{group.code}-bills.csv"'
+        w = csv.writer(resp)
+        w.writerow(["Date", "Payer", "Member", "Item", "Qty", "Amount", "Status"])
+        for ln in BillLine.objects.filter(bill__group=group).select_related("bill__poll", "bill__payer__user__profile", "member__user__profile", "payment"):
+            w.writerow([ln.bill.poll.date.isoformat(), ln.bill.payer.display_name, ln.member.display_name, ln.item_name_snapshot, ln.quantity, ln.amount, ln.payment.status])
+        return resp
+
+    bills = Bill.objects.filter(group=group).select_related("poll", "payer__user__profile", "poll__payer_pick")[:50]
+    members = Membership.objects.filter(group=group).select_related("user__profile").annotate(
+        consumed=Sum("bill_lines__amount"), fronted=Sum("fronted_bills__total_amount")
+    )
+    return Response(
+        {
+            "bills": [
+                {"date": b.poll.date.isoformat(), "title": b.poll.display_title, "payer": b.payer.display_name, "total": str(b.total_amount)}
+                for b in bills
+            ],
+            "member_totals": [
+                {"name": m.display_name, "consumed": str(m.consumed or "0.00"), "fronted": str(m.fronted or "0.00")}
+                for m in members
+            ],
+        }
+    )
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def group_settings_api(request, code: str):
+    group = request.tea_group
+    membership = request.tea_membership
+
+    if request.method == "POST":
+        action = request.data.get("action")
+        if action == "leave":
+            membership.active = False
+            membership.left_at = timezone.now()
+            membership.save(update_fields=["active", "left_at"])
+            return Response({"left": True})
+        if membership.role != Membership.Role.ADMIN:
+            return Response({"code": "forbidden", "detail": "Admin only.", "fields": {}}, status=403)
+        if action == "regen_invite":
+            group.invite_code = secrets.token_urlsafe(8)
+            group.invite_enabled = True
+            group.save(update_fields=["invite_code", "invite_enabled"])
+        elif action == "toggle_invite":
+            group.invite_enabled = not group.invite_enabled
+            group.save(update_fields=["invite_enabled"])
+        elif action == "invite_email":
+            em = (request.data.get("email") or "").strip().lower()
+            validate_email(em)
+            site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
+            queue_email(em, f"Invited to {group.name} on ChaiRound", f"Join with code {group.invite_code}: {site_url}/join/{group.invite_code}/")
+        elif action == "toggle_role":
+            t = get_object_or_404(Membership, id=int(request.data.get("member_id")), group=group, active=True)
+            if t.id != membership.id:
+                t.role = Membership.Role.ADMIN if t.role == Membership.Role.MEMBER else Membership.Role.MEMBER
+                t.save(update_fields=["role"])
+        elif action == "remove_member":
+            t = get_object_or_404(Membership, id=int(request.data.get("member_id")), group=group, active=True)
+            if t.id != membership.id:
+                t.active = False
+                t.left_at = timezone.now()
+                t.save(update_fields=["active", "left_at"])
+
+    return Response(
+        {
+            "code": group.code,
+            "name": group.name,
+            "invite_code": group.invite_code,
+            "invite_enabled": group.invite_enabled,
+            "members": [
+                {"id": m.id, "name": m.display_name, "role": m.role, "is_me": m.id == membership.id}
+                for m in group.memberships.filter(active=True).select_related("user__profile")
+            ],
+        }
+    )

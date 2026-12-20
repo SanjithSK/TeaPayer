@@ -1,0 +1,49 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="csrf-token" content="{{ csrf_token }}" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>{% block title %}ChaiRound Admin{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'css/admin.css' %}" />
+  <script>
+    if (localStorage.getItem('chairound_theme') === 'dark') document.documentElement.classList.add('dark');
+  </script>
+</head>
+<body class="dash-body" x-data="{ drawerOpen: false }">
+  <div class="dash-shell">
+    <aside class="dash-sidebar" :class="drawerOpen && 'open'">
+      <div style="font-weight:700;font-size:1rem;padding:0.5rem 0.75rem 1rem">ChaiRound Admin</div>
+      {% for slug, label in admin_nav %}
+        <a href="/{{ dashboard_prefix }}/{% if slug != 'overview' %}{{ slug }}/{% endif %}" class="dash-nav-link {% if active_section == slug %}active{% endif %}">
+          {{ label }}
+        </a>
+      {% endfor %}
+      <div style="margin-top:auto;padding-top:1rem;border-top:1px solid var(--dash-border)">
+        <a href="/" class="dash-nav-link">← Back to ChaiRound</a>
+      </div>
+    </aside>
+
+    <div class="dash-main">
+      <header class="dash-topbar">
+        <div style="display:flex;align-items:center;gap:0.75rem">
+          <button type="button" class="dash-btn" @click="drawerOpen = !drawerOpen">☰</button>
+          <strong style="font-size:1rem">{% block page_title %}Overview{% endblock %}</strong>
+        </div>
+        <div style="display:flex;align-items:center;gap:0.5rem">
+          <button type="button" class="dash-btn" onclick="document.documentElement.classList.toggle('dark');localStorage.setItem('chairound_theme', document.documentElement.classList.contains('dark') ? 'dark' : 'light')">Theme</button>
+          <button type="button" class="dash-btn" onclick="window.chaiAdminLogout()">Logout</button>
+        </div>
+      </header>
+      <div class="dash-content">
+        {% block content %}{% endblock %}
+      </div>
+    </div>
+  </div>
+  <script src="{% static 'vendor/chart.umd.min.js' %}"></script>
+  <script type="module" src="{% static 'js/pages/admin.js' %}"></script>
+  <script defer src="{% static 'vendor/alpine.min.js' %}"></script>
+</body>
+</html>

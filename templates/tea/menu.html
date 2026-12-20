@@ -1,109 +1,106 @@
 {% extends "base.html" %}
-
-{% block title %}Menu &amp; Shops — {{ group.name }} — ChaiRound{% endblock %}
+{% load static %}
+{% block title %}Menu · {{ group.name }} · ChaiRound{% endblock %}
 
 {% block content %}
-<div class="mt-2 space-y-5">
-  {% include "tea/_group_nav.html" with nav="menu" %}
+{% include "tea/_group_nav.html" with active_tab="menu" %}
+{{ initial_state|json_script:"page-state" }}
 
-  {% if is_admin and today_poll %}
-  <section class="retro-card p-5 space-y-4">
-    <h2 class="text-xl font-bold">Today's shop &amp; extra charges</h2>
-    <form method="post" class="retro-ticket p-4 space-y-3">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="set_today_shop" />
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <select name="shop_id" class="retro-input px-3 py-2">
-          {% for shop in shops %}
-          <option value="{{ shop.id }}" {% if today_poll.shop_id == shop.id %}selected{% endif %}>{{ shop.name }}</option>
-          {% endfor %}
-        </select>
-        <select name="extra_charge_type" class="retro-input px-3 py-2">
-          <option value="none" {% if today_poll.extra_charge_type == 'none' %}selected{% endif %}>No extras</option>
-          <option value="flat" {% if today_poll.extra_charge_type == 'flat' %}selected{% endif %}>Flat (Rs.)</option>
-          <option value="percent" {% if today_poll.extra_charge_type == 'percent' %}selected{% endif %}>Percent (%)</option>
-        </select>
-        <input type="number" step="0.01" min="0" name="extra_charge_value" value="{{ today_poll.extra_charge_value }}" class="retro-input px-3 py-2" />
-      </div>
-      <button type="submit" class="retro-btn retro-btn-mustard">Update today's poll</button>
-    </form>
-  </section>
-  {% endif %}
-
-  {% if is_admin %}
-  <section class="retro-card p-5 space-y-3">
-    <h2 class="text-xl font-bold">Add a tea shop</h2>
-    <form method="post" class="flex flex-col sm:flex-row gap-3">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="create_shop" />
-      <input type="text" name="name" required placeholder="Shop name (e.g. Raju Chai)" class="retro-input flex-1 px-4 py-2.5" />
-      <input type="text" name="note" placeholder="Optional note" class="retro-input flex-1 px-4 py-2.5" />
-      <button type="submit" class="retro-btn retro-btn-orange">Add shop</button>
-    </form>
-  </section>
-  {% endif %}
-
-  {% for shop in shops %}
-  <section class="retro-card p-5 sm:p-6 space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h2 class="text-2xl font-bold">{{ shop.name }}</h2>
-        {% if shop.note %}<p class="text-sm" style="color: var(--text-muted);">{{ shop.note }}</p>{% endif %}
-      </div>
-      {% if group.default_shop_id == shop.id %}
-        <span class="retro-badge" style="background-color: var(--teal); color: #FFF8E7;">Default shop</span>
-      {% elif is_admin %}
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="set_default_shop" />
-          <input type="hidden" name="shop_id" value="{{ shop.id }}" />
-          <button type="submit" class="retro-btn retro-btn-cream px-3 py-1.5 text-base">Set as default</button>
-        </form>
-      {% endif %}
+<div class="stack" x-data="menuPage">
+  <section class="retro-card row-between">
+    <div class="row">
+      <button type="button" class="retro-btn retro-btn-sm" :class="tab === 'products' ? 'retro-btn-teal' : ''" @click="tab = 'products'">Products</button>
+      <button type="button" class="retro-btn retro-btn-sm" :class="tab === 'shops' ? 'retro-btn-teal' : ''" @click="tab = 'shops'">Shops</button>
     </div>
+    <div class="row">
+      <button type="button" class="pill" style="cursor:pointer" :style="{ background: scope === 'all' ? 'var(--mustard)' : 'var(--surface-card)', color: '#2B1A10' }" @click="scope = 'all'">All</button>
+      <button type="button" class="pill" style="cursor:pointer" :style="{ background: scope === 'common' ? 'var(--mustard)' : 'var(--surface-card)', color: '#2B1A10' }" @click="scope = 'common'">Common</button>
+      <button type="button" class="pill" style="cursor:pointer" :style="{ background: scope === 'ours' ? 'var(--mustard)' : 'var(--surface-card)', color: '#2B1A10' }" @click="scope = 'ours'">Our group</button>
+    </div>
+  </section>
 
-    <div class="space-y-2">
-      {% for item in shop.items.all %}
-      <div class="retro-ticket p-3 flex flex-wrap items-center justify-between gap-2">
-        <span class="text-lg font-semibold {% if not item.active %}opacity-50 line-through{% endif %}">
-          {{ item.name }} — Rs.{{ item.price }}
-        </span>
-        {% if is_admin %}
-        <div class="flex flex-wrap items-center gap-2">
-          <form method="post" class="inline-flex items-center gap-1.5">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="update_price" />
-            <input type="hidden" name="item_id" value="{{ item.id }}" />
-            <input type="number" step="0.50" min="0" name="price" value="{{ item.price }}" class="retro-input w-24 px-2 py-1 min-h-[40px]" />
-            <button type="submit" class="retro-btn retro-btn-cream px-3 py-1 min-h-[40px] text-sm">Save</button>
-          </form>
-          <form method="post">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="toggle_item" />
-            <input type="hidden" name="item_id" value="{{ item.id }}" />
-            <button type="submit" class="retro-btn retro-btn-pink px-3 py-1 min-h-[40px] text-sm">
-              {% if item.active %}Disable{% else %}Enable{% endif %}
-            </button>
-          </form>
+  <template x-if="tab === 'products'">
+    <div class="stack">
+      <section class="retro-card stack-sm">
+        <div class="row-between">
+          <h1 class="text-lg font-bold" style="margin:0">Add a product</h1>
+          <button type="button" class="pill" style="background:var(--mustard);color:#2B1A10;cursor:pointer" @click="act({ action: 'add_starter_items' })">
+            Quick-add starter items
+          </button>
         </div>
-        {% endif %}
-      </div>
-      {% empty %}
-      <p class="text-base" style="color: var(--text-muted);">No items in this shop yet.</p>
-      {% endfor %}
-    </div>
+        <form @submit.prevent="addItem()" class="grid-3">
+          <input x-model="itemName" required placeholder="Product name" aria-label="Product name" class="retro-input" />
+          <input x-model="itemPrice" type="number" step="0.5" required placeholder="Price" aria-label="Price" class="retro-input" />
+          <select x-model="itemShop" required aria-label="Shop" class="retro-input">
+            <option value="">Select shop...</option>
+            <template x-for="sh in shops" :key="sh.id">
+              <option :value="sh.id" x-text="sh.name + (sh.is_common ? ' (Common)' : ' (Our group)')"></option>
+            </template>
+            <option value="__new__">+ Add new shop...</option>
+          </select>
+          <input x-show="itemShop === '__new__'" x-model="newShopName" placeholder="New private shop name..." aria-label="New shop name" class="retro-input" style="grid-column:1 / -1" />
+          <button type="submit" :disabled="busy" class="retro-btn retro-btn-primary" style="grid-column:1 / -1">Add product</button>
+        </form>
+      </section>
 
-    {% if is_admin %}
-    <form method="post" class="flex flex-col sm:flex-row gap-2.5 pt-2">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="add_item" />
-      <input type="hidden" name="shop_id" value="{{ shop.id }}" />
-      <input type="text" name="name" required placeholder="Item (e.g. Masala Chai)" class="retro-input flex-1 px-3 py-2" />
-      <input type="number" step="0.50" min="0" name="price" required placeholder="Price (Rs.)" class="retro-input w-32 px-3 py-2" />
-      <button type="submit" class="retro-btn retro-btn-teal">Add item</button>
-    </form>
-    {% endif %}
-  </section>
-  {% endfor %}
+      <section class="retro-card stack-sm">
+        <template x-if="filteredItems.length === 0">
+          <div class="retro-ticket text-center stack-sm">
+            <div class="font-bold">No products match this filter</div>
+            <p class="text-sm muted" style="margin:0">Add an item above or tap Quick-add starter items.</p>
+          </div>
+        </template>
+        <template x-for="it in filteredItems" :key="it.id">
+          <div class="retro-ticket row-between">
+            <div>
+              <span class="font-bold text-lg" x-text="it.name"></span>
+              <span class="pill" :style="{ backgroundColor: it.is_common ? 'var(--teal)' : 'var(--dusty-pink)', color: it.is_common ? '#FFF8E7' : '#2B1A10' }" x-text="it.is_common ? 'Common' : 'Our group'"></span>
+              <div class="text-sm muted" x-text="it.shop_name + ' · ' + (it.override_price ? 'Common Rs.' + it.price + ', your price Rs.' + it.override_price : 'Rs.' + it.price)"></div>
+            </div>
+            <div class="row">
+              <template x-if="it.is_common">
+                <div class="row">
+                  <button type="button" class="retro-btn retro-btn-sm" @click="overridePrice(it)">Edit price</button>
+                  <button type="button" class="retro-btn retro-btn-sm" style="background:var(--dusty-pink);color:#2B1A10" @click="act({ action: 'toggle_hide_item', item_id: it.id })" x-text="it.is_hidden ? 'Show' : 'Hide'"></button>
+                </div>
+              </template>
+              <template x-if="!it.is_common">
+                <div class="row">
+                  <button type="button" class="retro-btn retro-btn-mustard retro-btn-sm" @click="act({ action: 'suggest_item', item_id: it.id })">Suggest</button>
+                  <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="act({ action: 'delete_item', item_id: it.id })">Delete</button>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
+      </section>
+    </div>
+  </template>
+
+  <template x-if="tab === 'shops'">
+    <section class="retro-card stack-sm">
+      <template x-for="sh in filteredShops" :key="sh.id">
+        <div class="retro-ticket row-between">
+          <div class="row">
+            <span class="font-bold text-lg" x-text="sh.name"></span>
+            <span class="pill" x-text="sh.is_common ? 'Common' : 'Our group'"></span>
+            <span class="pill" x-show="defaultShopId === sh.id" style="background:var(--mustard);color:#2B1A10">Pinned default</span>
+          </div>
+          <div class="row">
+            <button type="button" class="retro-btn retro-btn-sm" :class="sh.is_included ? 'retro-btn-teal' : ''"
+                    @click="act({ action: 'toggle_include_shop', shop_id: sh.id })"
+                    x-text="sh.is_included ? 'Included in polls' : 'Not included'"></button>
+            <button type="button" class="retro-btn retro-btn-sm" :class="defaultShopId === sh.id ? 'retro-btn-mustard' : ''"
+                    @click="act({ action: 'set_default_shop', shop_id: defaultShopId === sh.id ? null : sh.id })"
+                    x-text="defaultShopId === sh.id ? 'Use all included' : 'Pin single shop'"></button>
+          </div>
+        </div>
+      </template>
+    </section>
+  </template>
 </div>
+{% endblock %}
+
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/menu.js' %}"></script>
 {% endblock %}

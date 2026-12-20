@@ -12,12 +12,13 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, Sum
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
+from analytics.models import Announcement, SiteConfig
 from accounts.services import get_or_create_profile
 from core.email_service import queue_email
 from core.utils import generate_room_code, is_rate_limited, sanitize_text
@@ -26,14 +27,19 @@ from .models import (
     Bill,
     BillAdjustment,
     BillLine,
+    CatalogSuggestion,
     CycleMember,
     Group,
+    GroupHiddenItem,
+    GroupHiddenShop,
     GroupHoliday,
+    GroupItemPrice,
     Item,
     Membership,
     PayerPick,
     Payment,
     Poll,
+    PollSchedule,
     Shop,
     Vote,
 )
@@ -42,6 +48,8 @@ from .poll_service import (
     close_poll_and_finalize,
     compute_group_ledger,
     create_daily_poll,
+    create_poll_for_schedule,
+    get_effective_items_for_poll,
     make_upi_link_and_qr,
     notify_poll_opened,
 )
@@ -50,7 +58,7 @@ from .billing import generate_bill_for_poll
 
 
 def _get_group_and_membership(request, code: str, require_admin: bool = False) -> tuple[Group, Membership]:
-    group = get_object_or_404(Group, code=code.upper())
+    group = get_object_or_404(Group, code=code.upper(), is_active=True)
     membership = Membership.objects.filter(
         group=group, user=request.user, active=True
     ).select_related("user__profile").first()
@@ -100,21 +108,38 @@ def home(request):
         return redirect("accounts:profile")
 
     memberships = list(
-        Membership.objects.filter(user=request.user, active=True)
+        Membership.objects.filter(user=request.user, active=True, group__is_active=True)
         .select_related("group")
         .order_by("group__name")
     )
     today = timezone.localdate()
-    group_cards = []
-    for m in memberships:
-        poll = Poll.objects.filter(group=m.group, date=today).select_related("shop").first()
-        my_vote = Vote.objects.filter(poll=poll, member=m).select_related("item").first() if poll else None
-        pick = PayerPick.objects.filter(poll=poll).select_related("member__user__profile").first() if poll else None
-        bill = Bill.objects.filter(poll=poll).first() if poll else None
+    group_ids = [m.group_id for m in memberships]
+    membership_by_group = {m.group_id: m for m in memberships}
+
+    announcements = list(
+        Announcement.objects.filter(
+            active=True, start_date__lte=today, end_date__gte=today
+        ).filter(Q(target_all=True) | Q(target_groups__id__in=group_ids)).distinct()
+    )
+
+    # One card per active poll today across all user's groups
+    today_polls = (
+        Poll.objects.filter(group_id__in=group_ids, date=today)
+        .select_related("group", "shop", "schedule")
+        .order_by("opens_at")
+    )
+    poll_cards = []
+    groups_with_polls = set()
+    for poll in today_polls:
+        groups_with_polls.add(poll.group_id)
+        m = membership_by_group[poll.group_id]
+        my_vote = Vote.objects.filter(poll=poll, member=m).select_related("item").first()
+        pick = PayerPick.objects.filter(poll=poll).select_related("member__user__profile").first()
+        bill = Bill.objects.filter(poll=poll).first()
         my_line = BillLine.objects.filter(bill=bill, member=m).select_related("payment").first() if bill else None
-        group_cards.append(
+        poll_cards.append(
             {
-                "group": m.group,
+                "group": poll.group,
                 "membership": m,
                 "poll": poll,
                 "my_vote": my_vote,
@@ -127,7 +152,12 @@ def home(request):
     return render(
         request,
         "tea/home.html",
-        {"group_cards": group_cards, "today": today},
+        {
+            "poll_cards": poll_cards,
+            "memberships": memberships,
+            "announcements": announcements,
+            "today": today,
+        },
     )
 
 
@@ -203,12 +233,22 @@ def join_group(request, invite_code: str = ""):
 def group_home(request, code: str):
     group, membership = _get_group_and_membership(request, code)
     today = timezone.localdate()
-    poll = Poll.objects.filter(group=group, date=today).select_related("shop").first()
+    today_polls = list(
+        Poll.objects.filter(group=group, date=today)
+        .select_related("shop", "schedule")
+        .order_by("opens_at", "id")
+    )
+    poll_id_param = request.GET.get("poll") or request.POST.get("poll_id")
+    poll = None
+    if poll_id_param and str(poll_id_param).isdigit():
+        poll = next((p for p in today_polls if p.id == int(poll_id_param)), None)
+    if not poll:
+        poll = next((p for p in today_polls if p.status == Poll.Status.OPEN), None) or (today_polls[-1] if today_polls else None)
 
     # Handle voting POST
     if request.method == "POST" and poll and poll.status == Poll.Status.OPEN:
         if is_rate_limited(f"vote:{poll.id}:{membership.id}", limit=20, window_seconds=30):
-            return redirect("tea:group_home", code=group.code)
+            return redirect(f"/g/{group.code}/?poll={poll.id}")
 
         choice = request.POST.get("choice", "")
         if choice == "skip":
@@ -222,7 +262,8 @@ def group_home(request, code: str):
             try:
                 item_id = int(choice)
                 qty = max(1, min(5, int(request.POST.get("quantity", 1))))
-                item = Item.objects.filter(id=item_id, shop=poll.shop, active=True).first()
+                valid_ids = {it["id"] for it in get_effective_items_for_poll(poll)}
+                item = Item.objects.filter(id=item_id).first() if item_id in valid_ids else None
                 if item:
                     Vote.objects.update_or_create(
                         poll=poll,
@@ -232,12 +273,11 @@ def group_home(request, code: str):
                     _broadcast_poll(poll)
             except (TypeError, ValueError):
                 pass
-        return redirect("tea:group_home", code=group.code)
+        return redirect(f"/g/{group.code}/?poll={poll.id}")
 
     poll_state = build_poll_state(poll) if poll else None
     my_vote = Vote.objects.filter(poll=poll, member=membership).first() if poll else None
 
-    # "My usual" shortcut: last non-skip vote in this group
     last_order = (
         Vote.objects.filter(member=membership, is_skip=False, item__isnull=False)
         .select_related("item")
@@ -267,13 +307,14 @@ def group_home(request, code: str):
             )
 
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
-    poll_url = f"{site_url}/g/{group.code}/"
+    poll_url = f"{site_url}/g/{group.code}/" + (f"?poll={poll.id}" if poll else "")
     wa_text = quote(f"ChaiRound ({group.name}): Vote for today's tea! {poll_url}")
     whatsapp_url = f"https://wa.me/?text={wa_text}"
 
     active_members = list(
         group.memberships.filter(active=True).select_related("user__profile").order_by("joined_at")
     )
+    schedules = list(group.schedules.filter(active=True).order_by("open_time"))
 
     return render(
         request,
@@ -282,6 +323,8 @@ def group_home(request, code: str):
             "group": group,
             "membership": membership,
             "is_admin": membership.role == Membership.Role.ADMIN,
+            "today_polls": today_polls,
+            "schedules": schedules,
             "poll": poll,
             "poll_state_json": json.dumps(poll_state) if poll_state else "null",
             "my_vote": my_vote,
@@ -304,24 +347,46 @@ def group_home(request, code: str):
 def poll_open_now(request, code: str):
     group, _ = _get_group_and_membership(request, code, require_admin=True)
     today = timezone.localdate()
-    GroupHoliday.objects.filter(group=group, date=today).delete()
+    sched_id = request.POST.get("schedule_id")
+    schedule = (
+        group.schedules.filter(id=int(sched_id)).first()
+        if sched_id and str(sched_id).isdigit()
+        else group.schedules.filter(active=True).first()
+    )
+    if not schedule:
+        schedule = PollSchedule.objects.create(
+            group=group,
+            name="Daily tea",
+            weekdays=group.active_weekdays,
+            open_time=group.poll_open_time,
+            close_time=group.poll_close_time,
+            default_shop=group.default_shop,
+        )
+
+    GroupHoliday.objects.filter(group=group, date=today).filter(
+        Q(schedule__isnull=True) | Q(schedule=schedule)
+    ).delete()
+
     tz = timezone.get_current_timezone()
     now = timezone.localtime(timezone.now())
+    close_dt = timezone.make_aware(datetime.combine(today, schedule.close_time), tz)
+    if close_dt <= now:
+        close_dt = now + timedelta(minutes=30)
+
     poll, created = Poll.objects.get_or_create(
-        group=group,
+        schedule=schedule,
         date=today,
         defaults={
-            "shop": group.default_shop,
+            "group": group,
+            "shop": schedule.default_shop or group.default_shop,
             "status": Poll.Status.OPEN,
             "opens_at": now,
-            "closes_at": timezone.make_aware(datetime.combine(today, group.poll_close_time), tz)
-            if timezone.make_aware(datetime.combine(today, group.poll_close_time), tz) > now
-            else now + timedelta(minutes=30),
+            "closes_at": close_dt,
         },
     )
     if created:
         notify_poll_opened(poll)
-    return redirect("tea:group_home", code=group.code)
+    return redirect(f"/g/{group.code}/?poll={poll.id}")
 
 
 @require_POST
@@ -329,10 +394,23 @@ def poll_open_now(request, code: str):
 def poll_skip_today(request, code: str):
     group, _ = _get_group_and_membership(request, code, require_admin=True)
     today = timezone.localdate()
-    GroupHoliday.objects.get_or_create(
-        group=group, date=today, defaults={"reason": "Skipped by admin", "skipped_manually": True}
-    )
-    Poll.objects.filter(group=group, date=today, status=Poll.Status.OPEN).update(status=Poll.Status.SKIPPED)
+    poll_id = request.POST.get("poll_id")
+    if poll_id and str(poll_id).isdigit():
+        poll = get_object_or_404(Poll, id=int(poll_id), group=group)
+        if poll.schedule:
+            GroupHoliday.objects.get_or_create(
+                group=group, schedule=poll.schedule, date=today,
+                defaults={"reason": "Skipped by admin", "skipped_manually": True},
+            )
+        if poll.status == Poll.Status.OPEN:
+            poll.status = Poll.Status.SKIPPED
+            poll.save(update_fields=["status"])
+    else:
+        GroupHoliday.objects.get_or_create(
+            group=group, schedule=None, date=today,
+            defaults={"reason": "All skipped by admin", "skipped_manually": True},
+        )
+        Poll.objects.filter(group=group, date=today, status=Poll.Status.OPEN).update(status=Poll.Status.SKIPPED)
     return redirect("tea:group_home", code=group.code)
 
 
@@ -341,11 +419,15 @@ def poll_skip_today(request, code: str):
 def poll_extend(request, code: str):
     group, _ = _get_group_and_membership(request, code, require_admin=True)
     today = timezone.localdate()
-    poll = get_object_or_404(Poll, group=group, date=today, status=Poll.Status.OPEN)
+    poll_id = request.POST.get("poll_id")
+    if poll_id and str(poll_id).isdigit():
+        poll = get_object_or_404(Poll, id=int(poll_id), group=group, status=Poll.Status.OPEN)
+    else:
+        poll = get_object_or_404(Poll, group=group, date=today, status=Poll.Status.OPEN)
     poll.closes_at = max(poll.closes_at, timezone.now()) + timedelta(minutes=15)
     poll.save(update_fields=["closes_at"])
     _broadcast_poll(poll)
-    return redirect("tea:group_home", code=group.code)
+    return redirect(f"/g/{group.code}/?poll={poll.id}")
 
 
 @require_POST
@@ -353,11 +435,15 @@ def poll_extend(request, code: str):
 def poll_close_now(request, code: str):
     group, _ = _get_group_and_membership(request, code, require_admin=True)
     today = timezone.localdate()
-    poll = get_object_or_404(Poll, group=group, date=today)
+    poll_id = request.POST.get("poll_id")
+    if poll_id and str(poll_id).isdigit():
+        poll = get_object_or_404(Poll, id=int(poll_id), group=group)
+    else:
+        poll = get_object_or_404(Poll, group=group, date=today)
     pick, _ = close_poll_and_finalize(poll)
     if pick:
         _broadcast_poll(poll, pick=pick)
-    return redirect("tea:group_home", code=group.code)
+    return redirect(f"/g/{group.code}/?poll={poll.id}")
 
 
 @require_POST
@@ -365,7 +451,11 @@ def poll_close_now(request, code: str):
 def poll_repick(request, code: str):
     group, _ = _get_group_and_membership(request, code, require_admin=True)
     today = timezone.localdate()
-    poll = get_object_or_404(Poll, group=group, date=today, status=Poll.Status.CLOSED)
+    poll_id = request.POST.get("poll_id")
+    if poll_id and str(poll_id).isdigit():
+        poll = get_object_or_404(Poll, id=int(poll_id), group=group, status=Poll.Status.CLOSED)
+    else:
+        poll = get_object_or_404(Poll, group=group, date=today, status=Poll.Status.CLOSED)
     mode = request.POST.get("mode", "mark_absent")
     reason = sanitize_text(request.POST.get("reason", ""), max_length=200)
 
@@ -392,7 +482,7 @@ def poll_repick(request, code: str):
     except ValueError:
         pass
 
-    return redirect("tea:group_home", code=group.code)
+    return redirect(f"/g/{group.code}/?poll={poll.id}")
 
 
 @require_POST
@@ -644,32 +734,75 @@ def group_history_csv(request, code: str):
 def group_menu(request, code: str):
     group, membership = _get_group_and_membership(request, code)
     is_admin = membership.role == Membership.Role.ADMIN
+    tab = request.GET.get("tab", "products")
+    scope_filter = request.GET.get("scope", "all")
+    warning_msg = ""
 
     if request.method == "POST" and is_admin:
         action = request.POST.get("action")
         if action == "create_shop":
             name = sanitize_text(request.POST.get("name", ""), max_length=80)
+            city_area = sanitize_text(request.POST.get("city_area", ""), max_length=100)
             note = sanitize_text(request.POST.get("note", ""), max_length=200)
+            force = request.POST.get("confirm_duplicate") == "1"
             if name:
-                shop = Shop.objects.create(group=group, name=name, note=note)
-                if not group.default_shop:
-                    group.default_shop = shop
-                    group.save(update_fields=["default_shop"])
-        elif action == "add_item":
+                if not force and Shop.objects.filter(group__isnull=True, name__iexact=name, is_deleted=False).exists():
+                    warning_msg = f"'{name}' already exists in the Common catalog. Submit again to create a private copy anyway."
+                else:
+                    shop = Shop.objects.create(group=group, name=name, city_area=city_area, note=note)
+                    if not group.default_shop:
+                        group.default_shop = shop
+                        group.save(update_fields=["default_shop"])
+        elif action == "delete_shop":
             shop = get_object_or_404(Shop, id=int(request.POST.get("shop_id", 0)), group=group)
+            if Poll.objects.filter(shop=shop).exists() or BillLine.objects.filter(bill__poll__shop=shop).exists():
+                shop.is_deleted = True
+                shop.active = False
+                shop.save(update_fields=["is_deleted", "active"])
+            else:
+                shop.delete()
+        elif action == "add_item":
+            shop_val = request.POST.get("shop_id", "")
+            if shop_val == "__new__":
+                new_shop_name = sanitize_text(request.POST.get("new_shop_name", ""), max_length=80)
+                if new_shop_name:
+                    shop = Shop.objects.create(group=group, name=new_shop_name)
+                else:
+                    shop = None
+            else:
+                shop = Shop.objects.visible_to(group, include_inactive=True).filter(id=int(shop_val or 0)).first()
+
             name = sanitize_text(request.POST.get("name", ""), max_length=80)
+            category = request.POST.get("category", Item.Category.TEA)
+            if category not in dict(Item.Category.choices):
+                category = Item.Category.TEA
+            active = bool(request.POST.get("active", "1"))
+            force = request.POST.get("confirm_duplicate") == "1"
             try:
                 price = Decimal(request.POST.get("price", "0"))
-                if name and price >= 0:
-                    Item.objects.create(shop=shop, name=name, price=price, active=True)
-            except InvalidOperation:
+                if shop and name and price >= 0:
+                    if not force and Item.objects.filter(group__isnull=True, name__iexact=name, is_deleted=False).exists():
+                        warning_msg = f"'{name}' already exists in the Common catalog. Submit again to create a private copy anyway."
+                    else:
+                        Item.objects.create(
+                            shop=shop, group=group, name=name, category=category, price=price, active=active
+                        )
+            except (InvalidOperation, ValueError):
                 pass
         elif action == "toggle_item":
-            item = get_object_or_404(Item, id=int(request.POST.get("item_id", 0)), shop__group=group)
+            item = get_object_or_404(Item, id=int(request.POST.get("item_id", 0)), group=group)
             item.active = not item.active
             item.save(update_fields=["active"])
+        elif action == "delete_item":
+            item = get_object_or_404(Item, id=int(request.POST.get("item_id", 0)), group=group)
+            if Vote.objects.filter(item=item).exists() or BillLine.objects.filter(item_name_snapshot=item.name, bill__group=group).exists():
+                item.is_deleted = True
+                item.active = False
+                item.save(update_fields=["is_deleted", "active"])
+            else:
+                item.delete()
         elif action == "update_price":
-            item = get_object_or_404(Item, id=int(request.POST.get("item_id", 0)), shop__group=group)
+            item = get_object_or_404(Item, id=int(request.POST.get("item_id", 0)), group=group)
             try:
                 price = Decimal(request.POST.get("price", "0"))
                 if price >= 0:
@@ -677,15 +810,70 @@ def group_menu(request, code: str):
                     item.save(update_fields=["price"])
             except InvalidOperation:
                 pass
-        elif action == "set_default_shop":
+        elif action == "toggle_hide_common_item":
+            item = get_object_or_404(Item, id=int(request.POST.get("item_id", 0)), group__isnull=True)
+            obj = GroupHiddenItem.objects.filter(group=group, item=item).first()
+            if obj:
+                obj.delete()
+            else:
+                GroupHiddenItem.objects.create(group=group, item=item)
+        elif action == "toggle_hide_common_shop":
+            shop = get_object_or_404(Shop, id=int(request.POST.get("shop_id", 0)), group__isnull=True)
+            obj = GroupHiddenShop.objects.filter(group=group, shop=shop).first()
+            if obj:
+                obj.delete()
+            else:
+                GroupHiddenShop.objects.create(group=group, shop=shop)
+        elif action == "set_price_override":
+            item = get_object_or_404(Item, id=int(request.POST.get("item_id", 0)), group__isnull=True)
+            raw_p = request.POST.get("price", "").strip()
+            if not raw_p:
+                GroupItemPrice.objects.filter(group=group, item=item).delete()
+            else:
+                try:
+                    p = Decimal(raw_p)
+                    if p >= 0:
+                        GroupItemPrice.objects.update_or_create(group=group, item=item, defaults={"price": p})
+                except InvalidOperation:
+                    pass
+        elif action == "suggest_item":
+            item = get_object_or_404(Item, id=int(request.POST.get("item_id", 0)), group=group)
+            CatalogSuggestion.objects.create(
+                group=group,
+                submitted_by=request.user,
+                kind=CatalogSuggestion.Kind.ITEM,
+                source_shop=item.shop,
+                source_item=item,
+                name=item.name,
+                category=item.category,
+                price=item.price,
+            )
+            warning_msg = f"Suggested '{item.name}' to the common catalog!"
+        elif action == "suggest_shop":
             shop = get_object_or_404(Shop, id=int(request.POST.get("shop_id", 0)), group=group)
+            CatalogSuggestion.objects.create(
+                group=group,
+                submitted_by=request.user,
+                kind=CatalogSuggestion.Kind.SHOP,
+                source_shop=shop,
+                name=shop.name,
+                note=shop.note,
+            )
+            warning_msg = f"Suggested '{shop.name}' to the common catalog!"
+        elif action == "set_default_shop":
+            shop = get_object_or_404(Shop.objects.visible_to(group, include_inactive=True), id=int(request.POST.get("shop_id", 0)))
             group.default_shop = shop
             group.save(update_fields=["default_shop"])
         elif action == "set_today_shop":
             today = timezone.localdate()
-            poll = Poll.objects.filter(group=group, date=today, status=Poll.Status.OPEN).first()
+            poll_id = request.POST.get("poll_id")
+            poll = (
+                Poll.objects.filter(id=int(poll_id), group=group, status=Poll.Status.OPEN).first()
+                if poll_id and str(poll_id).isdigit()
+                else Poll.objects.filter(group=group, date=today, status=Poll.Status.OPEN).first()
+            )
             if poll:
-                shop = get_object_or_404(Shop, id=int(request.POST.get("shop_id", 0)), group=group)
+                shop = get_object_or_404(Shop.objects.visible_to(group, include_inactive=True), id=int(request.POST.get("shop_id", 0)))
                 poll.shop = shop
                 poll.extra_charge_type = request.POST.get("extra_charge_type", Poll.ExtraChargeType.NONE)
                 try:
@@ -694,10 +882,37 @@ def group_menu(request, code: str):
                     poll.extra_charge_value = Decimal("0.00")
                 poll.save(update_fields=["shop", "extra_charge_type", "extra_charge_value"])
                 _broadcast_poll(poll)
-        return redirect("tea:group_menu", code=group.code)
 
-    shops = group.shops.prefetch_related("items").all()
-    today_poll = Poll.objects.filter(group=group, date=timezone.localdate(), status=Poll.Status.OPEN).first()
+        if not warning_msg:
+            return redirect(f"/g/{group.code}/menu/?tab={tab}&scope={scope_filter}")
+
+    shops_qs = Shop.objects.visible_to(group, include_inactive=True)
+    items_qs = Item.objects.visible_to(group, include_inactive=True).select_related("shop")
+    if scope_filter == "common":
+        shops_qs = shops_qs.filter(group__isnull=True)
+        items_qs = items_qs.filter(group__isnull=True)
+    elif scope_filter == "ours":
+        shops_qs = shops_qs.filter(group=group)
+        items_qs = items_qs.filter(group=group)
+
+    hidden_shop_ids = set(GroupHiddenShop.objects.filter(group=group).values_list("shop_id", flat=True))
+    hidden_item_ids = set(GroupHiddenItem.objects.filter(group=group).values_list("item_id", flat=True))
+    price_overrides = {gp.item_id: gp.price for gp in GroupItemPrice.objects.filter(group=group)}
+
+    items_list = []
+    for it in items_qs:
+        it.is_hidden = it.id in hidden_item_ids
+        it.override_price = price_overrides.get(it.id)
+        items_list.append(it)
+
+    shops_list = []
+    for sh in shops_qs:
+        sh.is_hidden = sh.id in hidden_shop_ids
+        shops_list.append(sh)
+
+    all_visible_shops = Shop.objects.visible_to(group, include_inactive=False)
+    today_polls = Poll.objects.filter(group=group, date=timezone.localdate(), status=Poll.Status.OPEN)
+
     return render(
         request,
         "tea/menu.html",
@@ -705,8 +920,84 @@ def group_menu(request, code: str):
             "group": group,
             "membership": membership,
             "is_admin": is_admin,
+            "tab": tab,
+            "scope_filter": scope_filter,
+            "warning_msg": warning_msg,
+            "shops": shops_list,
+            "items": items_list,
+            "all_visible_shops": all_visible_shops,
+            "categories": Item.Category.choices,
+            "today_polls": today_polls,
+        },
+    )
+
+
+@login_required
+def group_schedules(request, code: str):
+    group, membership = _get_group_and_membership(request, code)
+    is_admin = membership.role == Membership.Role.ADMIN
+    cfg = SiteConfig.get_solo()
+    error = ""
+
+    if request.method == "POST" and is_admin:
+        action = request.POST.get("action")
+        if action == "create_schedule":
+            if group.schedules.count() >= cfg.max_schedules_per_group:
+                error = f"Maximum {cfg.max_schedules_per_group} schedules per group."
+            else:
+                name = sanitize_text(request.POST.get("name", ""), max_length=60) or "Tea time"
+                weekdays = ",".join(w for w in (request.POST.getlist("weekdays") or ["0", "1", "2", "3", "4"]) if w in {"0", "1", "2", "3", "4", "5", "6"})
+                try:
+                    open_t = time.fromisoformat(request.POST.get("open_time", "15:15"))
+                    close_t = time.fromisoformat(request.POST.get("close_time", "15:45"))
+                except ValueError:
+                    open_t, close_t = time(15, 15), time(15, 45)
+                rem_mins = max(1, min(60, int(request.POST.get("reminder_minutes", 10) or 10)))
+                shop_id = request.POST.get("default_shop_id")
+                shop = Shop.objects.visible_to(group).filter(id=int(shop_id)).first() if shop_id and str(shop_id).isdigit() else group.default_shop
+                sched = PollSchedule.objects.create(
+                    group=group,
+                    name=name,
+                    active=True,
+                    weekdays=weekdays,
+                    open_time=open_t,
+                    close_time=close_t,
+                    reminder_minutes=rem_mins,
+                    default_shop=shop,
+                )
+                allowed_ids = [int(i) for i in request.POST.getlist("allowed_items") if i.isdigit()]
+                if allowed_ids:
+                    sched.allowed_items.set(Item.objects.visible_to(group).filter(id__in=allowed_ids))
+        elif action == "toggle_schedule":
+            sched = get_object_or_404(PollSchedule, id=int(request.POST.get("schedule_id", 0)), group=group)
+            sched.active = not sched.active
+            sched.save(update_fields=["active"])
+        elif action == "delete_schedule":
+            sched = get_object_or_404(PollSchedule, id=int(request.POST.get("schedule_id", 0)), group=group)
+            sched.delete()
+        elif action == "set_rotation_scope":
+            scope = request.POST.get("rotation_scope", Group.RotationScope.SHARED)
+            if scope in dict(Group.RotationScope.choices):
+                group.rotation_scope = scope
+                group.save(update_fields=["rotation_scope"])
+        if not error:
+            return redirect("tea:group_schedules", code=group.code)
+
+    schedules = group.schedules.select_related("default_shop").prefetch_related("allowed_items").all()
+    shops = Shop.objects.visible_to(group)
+    items = Item.objects.visible_to(group).select_related("shop")
+    return render(
+        request,
+        "tea/schedules.html",
+        {
+            "group": group,
+            "membership": membership,
+            "is_admin": is_admin,
+            "schedules": schedules,
             "shops": shops,
-            "today_poll": today_poll,
+            "items": items,
+            "cfg": cfg,
+            "error": error,
         },
     )
 

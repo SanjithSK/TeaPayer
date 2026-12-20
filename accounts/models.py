@@ -10,6 +10,7 @@ class UserProfile(models.Model):
     )
     display_name = models.CharField(max_length=50, blank=True, default="")
     upi_id = models.CharField(max_length=100, blank=True, default="")
+    auth_method = models.CharField(max_length=20, default="email_code")  # email_code or google
     onboarded = models.BooleanField(default=False)
     email_poll_opened = models.BooleanField(default=True)
     email_poll_reminder = models.BooleanField(default=True)

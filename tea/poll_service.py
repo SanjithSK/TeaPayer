@@ -1,5 +1,5 @@
 import io
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from urllib.parse import quote
@@ -7,6 +7,7 @@ from urllib.parse import quote
 import segno
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from core.email_service import queue_email
@@ -14,51 +15,139 @@ from .billing import generate_bill_for_poll
 from .models import (
     Bill,
     Group,
+    GroupHiddenItem,
+    GroupHiddenShop,
     GroupHoliday,
+    GroupIncludedShop,
+    GroupItemPrice,
+    Item,
     Membership,
     PayerPick,
     Payment,
     Poll,
+    PollSchedule,
+    Shop,
     Vote,
 )
 from .rotation import pick_payer_for_poll
 
 
-def should_create_poll_for_date(group: Group, target_date) -> bool:
-    if target_date.weekday() not in group.active_weekday_set:
+def get_included_shop_ids_for_group(group: Group) -> list[int]:
+    """
+    Return IDs of shops included by default for `group`:
+    - All active private shops created by `group` unless toggled off in GroupHiddenShop.
+    - Any active common (superadmin) shops explicitly opted into via GroupIncludedShop.
+    """
+    hidden_shop_ids = set(
+        GroupHiddenShop.objects.filter(group=group).values_list("shop_id", flat=True)
+    )
+    private_ids = list(
+        Shop.objects.filter(group=group, active=True)
+        .exclude(id__in=hidden_shop_ids)
+        .values_list("id", flat=True)
+    )
+    included_common_ids = list(
+        Shop.objects.filter(
+            group__isnull=True,
+            active=True,
+            included_in_groups__group=group,
+        )
+        .exclude(id__in=hidden_shop_ids)
+        .values_list("id", flat=True)
+    )
+    return list(dict.fromkeys(private_ids + included_common_ids))
+
+
+def get_effective_items_for_poll(poll: Poll) -> list[dict[str, Any]]:
+    """
+    Return active, non-hidden items visible to `poll.group`,
+    filtered by `poll.shop` (if pinned) or all included shops for the group,
+    plus `poll.schedule.allowed_items` if set, with group price overrides applied.
+    """
+    if poll.shop_id:
+        if GroupHiddenShop.objects.filter(group=poll.group, shop_id=poll.shop_id).exists():
+            return []
+        shop_ids = [poll.shop_id]
+    else:
+        shop_ids = get_included_shop_ids_for_group(poll.group)
+        if not shop_ids:
+            return []
+
+    hidden_item_ids = set(
+        GroupHiddenItem.objects.filter(group=poll.group).values_list("item_id", flat=True)
+    )
+    price_overrides = {
+        gp.item_id: gp.price
+        for gp in GroupItemPrice.objects.filter(group=poll.group)
+    }
+
+    qs = Item.objects.visible_to(poll.group).select_related("shop").filter(shop_id__in=shop_ids, active=True)
+    if hidden_item_ids:
+        qs = qs.exclude(id__in=hidden_item_ids)
+
+    if poll.schedule_id and poll.schedule.allowed_items.exists():
+        allowed_ids = list(poll.schedule.allowed_items.values_list("id", flat=True))
+        qs = qs.filter(id__in=allowed_ids)
+
+    out = []
+    for item in qs.order_by("shop__name", "name", "id"):
+        eff_price = price_overrides.get(item.id, item.price)
+        out.append(
+            {
+                "id": item.id,
+                "name": item.name,
+                "shop_name": item.shop.name,
+                "category": item.get_category_display(),
+                "price": str(eff_price),
+                "common_price": str(item.price),
+                "is_overridden": item.id in price_overrides,
+                "is_common": item.group_id is None,
+            }
+        )
+    return out
+
+
+def should_create_poll_for_schedule(schedule: PollSchedule, target_date) -> bool:
+    if not schedule.active or not schedule.group.is_active:
         return False
-    if GroupHoliday.objects.filter(group=group, date=target_date).exists():
+    if target_date.weekday() not in schedule.weekday_set:
+        return False
+    if GroupHoliday.objects.filter(
+        Q(schedule__isnull=True) | Q(schedule=schedule),
+        group=schedule.group,
+        date=target_date,
+    ).exists():
         return False
     return True
 
 
-def create_daily_poll(group: Group, target_date=None) -> tuple[Poll | None, bool]:
-    """
-    Idempotently create today's poll for `group` if it is an active day and not a holiday.
-    Returns (poll, created).
-    """
+def create_poll_for_schedule(schedule: PollSchedule, target_date=None) -> tuple[Poll | None, bool]:
+    """Idempotently create a Poll for `(schedule, target_date)`."""
     tz = timezone.get_current_timezone()
     if target_date is None:
         target_date = timezone.localdate()
 
-    existing = Poll.objects.filter(group=group, date=target_date).first()
+    existing = Poll.objects.filter(schedule=schedule, date=target_date).first()
     if existing:
         return existing, False
 
-    if not should_create_poll_for_date(group, target_date):
+    if not should_create_poll_for_schedule(schedule, target_date):
         return None, False
 
-    opens_at = timezone.make_aware(datetime.combine(target_date, group.poll_open_time), tz)
-    closes_at = timezone.make_aware(datetime.combine(target_date, group.poll_close_time), tz)
+    opens_at = timezone.make_aware(datetime.combine(target_date, schedule.open_time), tz)
+    closes_at = timezone.make_aware(datetime.combine(target_date, schedule.close_time), tz)
     if closes_at <= opens_at:
-        closes_at = opens_at + timezone.timedelta(minutes=30)
+        closes_at = opens_at + timedelta(minutes=30)
+
+    shop = schedule.default_shop or schedule.group.default_shop
 
     with transaction.atomic():
         poll, created = Poll.objects.get_or_create(
-            group=group,
+            schedule=schedule,
             date=target_date,
             defaults={
-                "shop": group.default_shop,
+                "group": schedule.group,
+                "shop": shop,
                 "status": Poll.Status.OPEN,
                 "opens_at": opens_at,
                 "closes_at": closes_at,
@@ -67,9 +156,39 @@ def create_daily_poll(group: Group, target_date=None) -> tuple[Poll | None, bool
     return poll, created
 
 
+def should_create_poll_for_date(group: Group, target_date) -> bool:
+    if target_date.weekday() not in group.active_weekday_set:
+        return False
+    if GroupHoliday.objects.filter(group=group, schedule__isnull=True, date=target_date).exists():
+        return False
+    return True
+
+
+def create_daily_poll(group: Group, target_date=None) -> tuple[Poll | None, bool]:
+    """
+    Create today's poll for `group`'s first active schedule (creating a default schedule
+    if none exists yet). Kept for backward-compatible callers and single-schedule tests.
+    """
+    if target_date is None:
+        target_date = timezone.localdate()
+
+    schedule = group.schedules.filter(active=True).order_by("open_time", "id").first()
+    if not schedule:
+        schedule = PollSchedule.objects.create(
+            group=group,
+            name="Daily tea",
+            active=True,
+            weekdays=group.active_weekdays,
+            open_time=group.poll_open_time,
+            close_time=group.poll_close_time,
+            default_shop=group.default_shop,
+        )
+    return create_poll_for_schedule(schedule, target_date=target_date)
+
+
 def notify_poll_opened(poll: Poll) -> None:
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
-    poll_url = f"{site_url}/g/{poll.group.code}/"
+    poll_url = f"{site_url}/g/{poll.group.code}/?poll={poll.id}"
     for m in poll.group.memberships.filter(active=True).select_related("user__profile"):
         profile = getattr(m.user, "profile", None)
         if profile and not profile.email_poll_opened:
@@ -77,15 +196,13 @@ def notify_poll_opened(poll: Poll) -> None:
         if m.user.email and not (profile and profile.is_deleted):
             queue_email(
                 m.user.email,
-                f"ChaiRound: {poll.group.name} poll is open!",
-                f"Time for tea! Today's {poll.group.name} poll is open until {timezone.localtime(poll.closes_at):%I:%M %p}.\n\nVote here: {poll_url}",
+                f"ChaiRound: {poll.display_title} ({poll.group.name}) is open!",
+                f"Time for tea! {poll.display_title} for {poll.group.name} is open until {timezone.localtime(poll.closes_at):%I:%M %p}.\n\nVote here: {poll_url}",
+                email_type="poll",
             )
 
 
 def close_poll_and_finalize(poll: Poll) -> tuple[PayerPick | None, Bill | None]:
-    """
-    Close the poll, pick the payer, generate the bill idempotently, and notify the payer.
-    """
     with transaction.atomic():
         poll = Poll.objects.select_for_update().get(pk=poll.pk)
         if poll.status == Poll.Status.OPEN:
@@ -106,15 +223,15 @@ def close_poll_and_finalize(poll: Poll) -> tuple[PayerPick | None, Bill | None]:
             total_str = f"Rs.{bill.total_amount}" if bill else ""
             queue_email(
                 payer_user.email,
-                f"ChaiRound: You are today's payer for {poll.group.name}!",
-                f"It's your round today for {poll.group.name}! Total bill: {total_str}.\n\nView bill & payments: {site_url}/g/{poll.group.code}/",
+                f"ChaiRound: You are today's payer for {poll.display_title}!",
+                f"It's your round for {poll.group.name} ({poll.display_title})! Total bill: {total_str}.\n\nView bill & payments: {site_url}/g/{poll.group.code}/?poll={poll.id}",
+                email_type="payer",
             )
 
     return pick, bill
 
 
 def build_poll_state(poll: Poll) -> dict[str, Any]:
-    """Build JSON-serializable live poll state for WebSockets & initial template hydration."""
     members = list(
         poll.group.memberships.filter(active=True)
         .select_related("user__profile")
@@ -122,15 +239,11 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
     )
     votes_by_member = {
         v.member_id: v
-        for v in poll.votes.select_related("item", "member__user__profile")
+        for v in poll.votes.select_related("item", "member__user__profile").prefetch_related("vote_items__item")
     }
 
-    items = []
-    item_counts: dict[int, int] = {}
-    if poll.shop:
-        for item in poll.shop.items.filter(active=True).order_by("name", "id"):
-            item_counts[item.id] = 0
-            items.append({"id": item.id, "name": item.name, "price": str(item.price)})
+    items = get_effective_items_for_poll(poll)
+    item_counts: dict[int, int] = {it["id"]: 0 for it in items}
 
     member_rows = []
     voted_count = 0
@@ -138,9 +251,14 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
         v = votes_by_member.get(m.id)
         if v:
             voted_count += 1
-            if not v.is_skip and v.item_id in item_counts:
-                item_counts[v.item_id] += v.quantity
-            choice_label = "Not today" if v.is_skip else (f"{v.item.name} × {v.quantity}" if v.item else "Not today")
+            if v.is_skip:
+                choice_label = "Not today"
+            else:
+                order_items = v.get_order_items()
+                for it, q in order_items:
+                    if it.id in item_counts:
+                        item_counts[it.id] += q
+                choice_label = ", ".join(f"{it.name} × {q}" for it, q in order_items) if order_items else "Not today"
         else:
             choice_label = "Pending"
         member_rows.append(
@@ -166,12 +284,28 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
             "spinner": pick.spinner_data,
         }
 
+    if poll.shop:
+        shop_label = poll.shop.name
+    else:
+        inc_names = list(
+            Shop.objects.filter(id__in=get_included_shop_ids_for_group(poll.group))
+            .order_by("name")
+            .values_list("name", flat=True)
+        )
+        if not inc_names:
+            shop_label = "No shop selected"
+        elif len(inc_names) == 1:
+            shop_label = inc_names[0]
+        else:
+            shop_label = f"{len(inc_names)} shops"
+
     return {
         "poll": {
             "id": poll.id,
+            "title": poll.display_title,
             "date": poll.date.isoformat(),
             "status": poll.status,
-            "shop_name": poll.shop.name if poll.shop else "No shop selected",
+            "shop_name": shop_label,
             "opens_at": poll.opens_at.isoformat(),
             "closes_at": poll.closes_at.isoformat(),
         },
@@ -184,7 +318,6 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
 
 
 def make_upi_link_and_qr(upi_id: str, payee_name: str, amount: Decimal, note: str) -> tuple[str, str]:
-    """Return (upi://pay deep link, inline SVG QR code)."""
     if not upi_id:
         return "", ""
     upi_url = (
@@ -198,9 +331,6 @@ def make_upi_link_and_qr(upi_id: str, payee_name: str, amount: Decimal, note: st
 
 
 def compute_group_ledger(group: Group) -> list[dict[str, Any]]:
-    """
-    Compute outstanding unpaid dues per (debtor -> creditor) pair in `group`.
-    """
     unpaid_payments = (
         Payment.objects.filter(
             bill_line__bill__group=group,

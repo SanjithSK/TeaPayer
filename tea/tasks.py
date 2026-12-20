@@ -4,15 +4,15 @@ from django.conf import settings
 from django.utils import timezone
 
 from core.email_service import queue_email
-from .models import Group, Poll
-from .poll_service import close_poll_and_finalize, create_daily_poll, notify_poll_opened
+from .models import Poll, PollSchedule
+from .poll_service import close_poll_and_finalize, create_poll_for_schedule, notify_poll_opened
 
 
 @shared_task(name="tea.tasks.sweep_daily_polls")
 def sweep_daily_polls() -> dict[str, int]:
     """
     Runs every minute via Celery Beat:
-    1. Opens today's poll for any group whose open time has passed (recovers missed creations).
+    1. Opens today's poll for every active PollSchedule whose open_time has passed.
     2. Closes any open poll whose closes_at has passed, picks the payer, and generates the bill.
     """
     now = timezone.localtime(timezone.now())
@@ -20,9 +20,13 @@ def sweep_daily_polls() -> dict[str, int]:
     opened = 0
     closed = 0
 
-    for group in Group.objects.select_related("default_shop").all():
-        if now.time() >= group.poll_open_time:
-            poll, created = create_daily_poll(group, target_date=today)
+    schedules = PollSchedule.objects.filter(
+        active=True, group__is_active=True
+    ).select_related("group", "default_shop")
+
+    for schedule in schedules:
+        if now.time() >= schedule.open_time:
+            poll, created = create_poll_for_schedule(schedule, target_date=today)
             if created and poll:
                 opened += 1
                 notify_poll_opened(poll)
@@ -37,21 +41,23 @@ def sweep_daily_polls() -> dict[str, int]:
 
 @shared_task(name="tea.tasks.send_closing_reminders")
 def send_closing_reminders() -> int:
-    """Send 10-minute closing reminder emails to members who haven't voted yet."""
+    """Send closing reminder emails per schedule's reminder_minutes to members who haven't voted."""
     now = timezone.now()
-    window_end = now + timedelta(minutes=10)
     polls = Poll.objects.filter(
         status=Poll.Status.OPEN,
         reminder_sent=False,
         closes_at__gt=now,
-        closes_at__lte=window_end,
-    ).select_related("group")
+    ).select_related("group", "schedule")
 
     sent = 0
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
     for poll in polls:
+        rem_mins = poll.schedule.reminder_minutes if poll.schedule else 10
+        if now + timedelta(minutes=rem_mins) < poll.closes_at:
+            continue
+
         voted_ids = set(poll.votes.values_list("member_id", flat=True))
-        poll_url = f"{site_url}/g/{poll.group.code}/"
+        poll_url = f"{site_url}/g/{poll.group.code}/?poll={poll.id}"
         for m in poll.group.memberships.filter(active=True).select_related("user__profile"):
             if m.id in voted_ids:
                 continue
@@ -61,8 +67,9 @@ def send_closing_reminders() -> int:
             if m.user.email:
                 queue_email(
                     m.user.email,
-                    f"ChaiRound: 10 mins left to vote in {poll.group.name}!",
-                    f"The {poll.group.name} tea poll closes in ~10 minutes.\n\nVote now: {poll_url}",
+                    f"ChaiRound: {rem_mins} mins left to vote in {poll.display_title}!",
+                    f"The {poll.group.name} ({poll.display_title}) poll closes in ~{rem_mins} minutes.\n\nVote now: {poll_url}",
+                    email_type="reminder",
                 )
                 sent += 1
         poll.reminder_sent = True

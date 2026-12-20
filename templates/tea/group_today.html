@@ -1,0 +1,303 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{{ group.name }} · ChaiRound{% endblock %}
+
+{% block content %}
+{% include "tea/_group_nav.html" with active_tab="today" %}
+{{ initial_state|json_script:"page-state" }}
+
+<div class="stack" x-data="pollPage">
+  <div class="retro-card" x-show="!wsConnected" x-cloak style="background:var(--tomato);color:#FFF8E7;font-weight:700" role="alert">
+    Live connection lost — reconnecting...
+  </div>
+
+  <!-- First-time member 3-step intro -->
+  <section class="retro-card stack-sm" x-show="!state.is_admin && !introDismissed" x-cloak>
+    <div class="row-between">
+      <h2 class="text-lg font-bold" style="margin:0">How ChaiRound works</h2>
+      <button type="button" class="underline text-sm font-bold" style="background:transparent;border:0;color:inherit;cursor:pointer" @click="dismissIntro()">Got it</button>
+    </div>
+    <div class="grid-3 text-sm">
+      <div class="retro-ticket row" style="align-items:flex-start"><svg width="16" height="16"><use href="#icon-coffee"/></svg><span>Vote for your tea before the poll closes.</span></div>
+      <div class="retro-ticket row" style="align-items:flex-start"><svg width="16" height="16"><use href="#icon-turns"/></svg><span>We pick who pays fairly each round.</span></div>
+      <div class="retro-ticket row" style="align-items:flex-start"><svg width="16" height="16"><use href="#icon-dues"/></svg><span>Pay the payer your share via UPI or cash.</span></div>
+    </div>
+  </section>
+
+  <!-- Admin new-group setup checklist -->
+  <section class="retro-card stack-sm" x-show="showSetupCard" x-cloak>
+    <div class="row-between">
+      <div>
+        <h2 class="text-lg font-bold" style="margin:0" x-text="'Finish setting up ' + state.group.name"></h2>
+        <div class="text-sm muted" x-text="setupDoneCount + ' of 4 done'"></div>
+      </div>
+      <button type="button" x-show="setupDoneCount === 4" @click="dismissSetup()" class="underline text-sm font-bold" style="background:transparent;border:0;color:inherit;cursor:pointer">Dismiss</button>
+    </div>
+    <div class="progress-track"><div class="progress-fill" :style="{ width: (setupDoneCount / 4 * 100) + '%' }"></div></div>
+    <div class="grid-2">
+      <a :href="'/groups/' + code + '/menu/'" class="retro-ticket row-between">
+        <span class="font-bold text-sm">1. Add a shop</span>
+        <span x-text="state.setup_progress?.has_shop ? '✓' : 'Go →'"></span>
+      </a>
+      <a :href="'/groups/' + code + '/menu/'" class="retro-ticket row-between">
+        <span class="font-bold text-sm">2. Add items</span>
+        <span x-text="state.setup_progress?.has_items ? '✓' : 'Go →'"></span>
+      </a>
+      <a :href="'/groups/' + code + '/poll-times/'" class="retro-ticket row-between">
+        <span class="font-bold text-sm">3. Set poll times</span>
+        <span x-text="state.setup_progress?.has_schedule ? '✓' : 'Go →'"></span>
+      </a>
+      <div class="retro-ticket stack-sm" style="grid-column:1 / -1">
+        <div class="row-between">
+          <span class="font-bold text-sm">4. Invite friends — Invite code: <strong x-text="inviteCode"></strong></span>
+          <span x-show="state.setup_progress?.has_friends">✓</span>
+        </div>
+        <div class="row">
+          <button type="button" class="retro-btn retro-btn-sm" @click="copyInviteLink()">
+            <svg width="14" height="14"><use :href="copiedLink ? '#icon-check' : '#icon-copy'"/></svg>
+            <span x-text="copiedLink ? 'Copied!' : 'Copy link'"></span>
+          </button>
+          <a :href="'https://wa.me/?text=' + encodeURIComponent('Join ' + state.group.name + ' on ChaiRound! Invite code: ' + inviteCode + ' · ' + inviteUrl)"
+             target="_blank" rel="noopener noreferrer" class="retro-btn retro-btn-sm retro-btn-teal">
+            <svg width="14" height="14"><use href="#icon-share"/></svg> Share on WhatsApp
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Multiple polls today switcher -->
+  <div class="row" x-show="(state.today_polls || []).length > 1" x-cloak>
+    <template x-for="tp in state.today_polls" :key="tp.id">
+      <a :href="'/groups/' + code + '/?poll=' + tp.id" class="retro-btn retro-btn-sm"
+         :class="poll?.id === tp.id ? 'retro-btn-teal' : ''" x-text="tp.title"></a>
+    </template>
+  </div>
+
+  <!-- Poll Header -->
+  <section class="retro-card row-between">
+    <div>
+      <div class="text-sm font-bold muted" x-text="state.group.name"></div>
+      <h1 class="font-display text-2xl" style="margin:0.15rem 0 0" x-text="poll ? poll.title : 'Today'"></h1>
+      <p class="text-sm muted row" style="margin:0.3rem 0 0;gap:0.35rem" x-show="poll">
+        <svg width="15" height="15"><use href="#icon-clock"/></svg>
+        <span x-text="poll?.status === 'open' ? (fmtRel(poll.closes_at) + ' (' + fmt12(poll.closes_at) + ')') : (poll?.status === 'skipped' ? 'Poll cancelled for today' : 'Closed at ' + fmt12(poll?.closes_at))"></span>
+      </p>
+    </div>
+    <a :href="'https://wa.me/?text=' + encodeURIComponent('Join today\'s ' + state.group.name + ' tea poll: ' + window.location.href)"
+       target="_blank" rel="noopener noreferrer" class="retro-btn retro-btn-sm retro-btn-teal">
+      <svg width="15" height="15"><use href="#icon-share"/></svg> Share
+    </a>
+  </section>
+
+  <!-- Spinner wheel -->
+  <section class="retro-card text-center stack" x-show="spinner" x-cloak>
+    <h2 class="font-display text-2xl" style="margin:0">Picking today's payer!</h2>
+    <canvas id="spinner-wheel-canvas" width="280" height="280" style="margin:0 auto;max-width:100%"></canvas>
+  </section>
+
+  <!-- No poll today -->
+  <template x-if="!poll">
+    <section class="retro-card text-center stack">
+      <div style="width:48px;height:48px;margin:0 auto;border-radius:14px;border:2px solid var(--border-color);background:var(--surface-alt);display:flex;align-items:center;justify-content:center">
+        <svg width="24" height="24"><use href="#icon-coffee"/></svg>
+      </div>
+      <h2 class="text-xl font-bold" style="margin:0">No poll open right now</h2>
+      <p class="muted" style="margin:0">Polls open automatically at your scheduled poll times.</p>
+      <div class="row" style="justify-content:center" x-show="state.is_admin">
+        <template x-for="s in state.schedules || []" :key="s.id">
+          <button type="button" class="retro-btn retro-btn-primary" @click="adminPost('/api/v1/groups/' + code + '/polls/open/', { schedule_id: s.id })" x-text="'Open ' + s.name + ' now'"></button>
+        </template>
+        <a x-show="(state.schedules || []).length === 0" :href="'/groups/' + code + '/poll-times/'" class="retro-btn retro-btn-primary">Set poll times</a>
+      </div>
+    </section>
+  </template>
+
+  <!-- Active poll -->
+  <template x-if="poll">
+    <div class="stack">
+      <!-- Voting section OR Empty-menu dead-end fix -->
+      <template x-if="poll.status === 'open' && items.length === 0">
+        <section class="retro-card text-center stack">
+          <div style="width:48px;height:48px;margin:0 auto;border-radius:14px;border:2px solid var(--border-color);background:var(--surface-alt);display:flex;align-items:center;justify-content:center">
+            <svg width="24" height="24"><use href="#icon-menu"/></svg>
+          </div>
+          <h2 class="text-xl font-bold" style="margin:0">No items on the menu yet</h2>
+          <template x-if="state.is_admin">
+            <div class="stack-sm">
+              <p class="muted" style="margin:0" x-text="'Add a shop and items so everyone in ' + state.group.name + ' can vote.'"></p>
+              <div><a :href="'/groups/' + code + '/menu/'" class="retro-btn retro-btn-primary">Add items to this poll</a></div>
+            </div>
+          </template>
+          <template x-if="!state.is_admin">
+            <p class="muted" style="margin:0" x-text="'Waiting for ' + adminLabel + ' to add the menu.'"></p>
+          </template>
+        </section>
+      </template>
+
+      <template x-if="poll.status === 'open' && items.length > 0">
+        <section class="retro-card stack">
+          <div class="row-between">
+            <div class="row">
+              <h2 class="text-xl font-bold" style="margin:0">Tap to order</h2>
+              <span class="text-sm font-bold" style="color:var(--teal)" x-show="savedFlash" x-cloak>✓ Saved</span>
+            </div>
+            <button type="button" x-show="state.last_order" @click="useYesterday()" class="pill" style="background:var(--mustard);color:#2B1A10;cursor:pointer">
+              <span x-text="'Same as yesterday (' + (state.last_order?.item_name || '') + ')'"></span>
+            </button>
+          </div>
+          <p class="text-sm muted" style="margin:0">Tap any items you want (you can pick more than one).</p>
+
+          <div class="grid-2">
+            <template x-for="it in items" :key="it.id">
+              <div class="retro-card item-card" :class="(selectedItems[String(it.id)] || 0) > 0 && 'selected'">
+                <button type="button" class="item-tap-btn" :aria-pressed="(selectedItems[String(it.id)] || 0) > 0" @click="tapItem(it.id)">
+                  <div>
+                    <div class="text-lg font-bold row" style="gap:0.35rem">
+                      <svg width="18" height="18" x-show="(selectedItems[String(it.id)] || 0) > 0" style="color:var(--teal)"><use href="#icon-check"/></svg>
+                      <span x-text="it.name"></span>
+                    </div>
+                    <div class="text-xs muted" x-show="it.shop_name" x-text="it.shop_name"></div>
+                  </div>
+                  <span class="pill" style="background:var(--mustard);color:#2B1A10" x-text="'Rs.' + it.price"></span>
+                </button>
+
+                <div class="row-between" x-show="(selectedItems[String(it.id)] || 0) > 0" style="border-top:1px solid rgba(0,0,0,0.12);padding-top:0.5rem">
+                  <span class="text-sm font-bold">Quantity</span>
+                  <div class="row" style="gap:0.5rem">
+                    <button type="button" class="stepper-btn" :aria-label="'Decrease ' + it.name + ' quantity'" @click="stepQty(it.id, -1)">
+                      <svg width="16" height="16"><use href="#icon-minus"/></svg>
+                    </button>
+                    <strong class="text-lg" style="min-width:1.5rem;text-align:center" x-text="selectedItems[String(it.id)] || 0"></strong>
+                    <button type="button" class="stepper-btn" :aria-label="'Increase ' + it.name + ' quantity'" :disabled="(selectedItems[String(it.id)] || 0) >= 5" @click="stepQty(it.id, 1)">
+                      <svg width="16" height="16"><use href="#icon-plus"/></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <div class="row" style="justify-content:flex-end">
+            <button type="button" @click="skipToday()" class="retro-btn retro-btn-sm"
+                    :style="{ backgroundColor: isSkip ? 'var(--dusty-pink)' : 'transparent', color: isSkip ? '#2B1A10' : 'var(--text-muted)' }"
+                    x-text="isSkip ? '✓ Not today' : 'Not today'"></button>
+          </div>
+        </section>
+      </template>
+
+      <!-- Payer & Bill -->
+      <section class="retro-card stack" x-show="state.poll_state?.payer_pick && !spinner" x-cloak>
+        <div class="row-between">
+          <div>
+            <span class="pill" style="background:var(--mustard);color:#2B1A10" x-text="state.poll_state?.payer_pick?.kind"></span>
+            <h2 class="font-display text-3xl" style="margin:0.35rem 0 0" x-text="(state.poll_state?.payer_pick?.name || '') + ' pays today!'"></h2>
+          </div>
+          <div class="retro-card font-bold text-xl" style="background:var(--mustard);color:#2B1A10;padding:0.5rem 0.9rem" x-show="state.bill">
+            Total: Rs.<span x-text="state.bill?.total_amount"></span>
+          </div>
+        </div>
+
+        <div class="retro-ticket stack-sm" x-show="state.bill?.my_amount">
+          <template x-if="state.bill?.is_payer">
+            <div class="font-bold text-lg">Your share: Rs.<span x-text="state.bill?.my_amount"></span> (auto-settled)</div>
+          </template>
+          <template x-if="!state.bill?.is_payer">
+            <div class="stack-sm">
+              <div class="font-bold text-lg">You owe <span x-text="state.bill?.payer_name"></span> Rs.<span x-text="state.bill?.my_amount"></span></div>
+              <div class="row">
+                <a x-show="state.bill?.upi_url" :href="state.bill?.upi_url" class="retro-btn retro-btn-teal retro-btn-sm">Pay with UPI</a>
+                <button type="button" x-show="state.bill?.my_payment_status === 'pending' && state.bill?.my_payment_id"
+                        @click="payAction('/api/v1/groups/' + code + '/payments/' + state.bill.my_payment_id + '/mark-paid/')"
+                        class="retro-btn retro-btn-primary retro-btn-sm">I paid</button>
+                <span class="font-bold text-sm" x-show="state.bill?.my_payment_status !== 'pending'" x-text="'Status: ' + state.bill?.my_payment_status"></span>
+              </div>
+              <div x-show="state.bill?.upi_qr_svg" x-html="state.bill?.upi_qr_svg" style="display:inline-block;background:#fff;padding:0.5rem;border-radius:12px;border:2px solid #2B1A10;width:fit-content"></div>
+            </div>
+          </template>
+        </div>
+
+        <div class="stack-sm" x-show="state.bill && (state.bill.is_payer || state.is_admin)">
+          <div class="row-between">
+            <h3 class="text-lg font-bold" style="margin:0">Collect checklist</h3>
+            <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="payAction('/api/v1/groups/' + code + '/bills/' + state.bill.id + '/confirm-all/')">Mark all received</button>
+          </div>
+          <template x-for="ln in state.bill?.lines || []" :key="ln.member_id">
+            <div class="retro-ticket row-between">
+              <div><strong x-text="ln.member_name"></strong> · <span x-text="ln.item_name"></span> × <span x-text="ln.quantity"></span> · <strong>Rs.<span x-text="ln.amount"></span></strong></div>
+              <span x-show="ln.payment_status === 'confirmed'" class="font-bold" style="color:var(--teal)">✓ Confirmed</span>
+              <button type="button" x-show="ln.payment_status !== 'confirmed'" class="retro-btn retro-btn-mustard retro-btn-sm"
+                      @click="payAction('/api/v1/groups/' + code + '/payments/' + ln.payment_id + '/confirm/')">Mark received</button>
+            </div>
+          </template>
+        </div>
+
+        <details x-show="state.is_admin">
+          <summary class="font-bold underline" style="cursor:pointer">Re-pick or choose payer manually</summary>
+          <div class="stack-sm" style="margin-top:0.65rem">
+            <select x-model="repickMode" class="retro-input">
+              <option value="mark_absent" x-text="'Mark ' + (state.poll_state?.payer_pick?.name || 'payer') + ' absent & re-pick'"></option>
+              <option value="just_repick">Just re-pick (no penalty)</option>
+              <option value="manual">Choose payer manually</option>
+            </select>
+            <select x-show="repickMode === 'manual'" x-model="repickMemberId" class="retro-input">
+              <option value="">Select member...</option>
+              <template x-for="m in state.active_members || []" :key="m.id"><option :value="m.id" x-text="m.name"></option></template>
+            </select>
+            <input x-model="repickReason" placeholder="Reason (optional)" class="retro-input" />
+            <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="repickPayer()">Confirm re-pick</button>
+          </div>
+        </details>
+      </section>
+
+      <!-- Live orders -->
+      <section class="retro-card stack-sm" aria-live="polite">
+        <div class="row-between">
+          <h2 class="text-xl font-bold" style="margin:0">Live orders</h2>
+          <span class="pill" x-text="votedCount + ' of ' + totalMembers + ' voted'"></span>
+        </div>
+
+        <div x-show="state.is_admin && poll.status === 'open' && votedCount < totalMembers">
+          <button type="button" class="retro-btn retro-btn-alt retro-btn-sm" @click="nudgeNonVoters()">
+            <svg width="15" height="15"><use href="#icon-bell"/></svg> Nudge people who haven't voted
+          </button>
+        </div>
+
+        <template x-for="m in members" :key="m.id">
+          <div class="retro-ticket row-between">
+            <div class="row">
+              <span class="pill" style="width:32px;height:32px;justify-content:center;padding:0"
+                    :style="{ backgroundColor: m.has_voted ? 'var(--mustard)' : 'var(--surface-alt)', color: '#2B1A10' }"
+                    x-text="m.name.slice(0,1).toUpperCase()"></span>
+              <span class="font-bold" x-text="m.name"></span>
+            </div>
+            <span class="text-sm muted" x-text="m.has_voted ? m.choice : 'Not voted yet'"></span>
+          </div>
+        </template>
+      </section>
+
+      <!-- Collapsible Admin tools -->
+      <section class="retro-card" x-show="state.is_admin && poll.status === 'open'" x-cloak>
+        <button type="button" class="row-between" style="width:100%;background:transparent;border:0;color:inherit;cursor:pointer;text-align:left;min-height:44px"
+                :aria-expanded="adminOpen" @click="adminOpen = !adminOpen">
+          <div>
+            <div class="text-lg font-bold">Admin tools</div>
+            <div class="text-xs muted">Only admins see this</div>
+          </div>
+          <span class="font-bold" x-text="adminOpen ? '▲' : '▼'"></span>
+        </button>
+
+        <div class="row" x-show="adminOpen" style="margin-top:0.75rem;padding-top:0.75rem;border-top:1px solid rgba(0,0,0,0.12)">
+          <button type="button" class="retro-btn retro-btn-alt retro-btn-sm" @click="adminPost('/api/v1/groups/' + code + '/polls/' + poll.id + '/extend/')">Give 15 more minutes</button>
+          <button type="button" class="retro-btn retro-btn-primary retro-btn-sm" @click="closePoll()">Close poll & pick who pays</button>
+          <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="cancelPoll()">Cancel today's poll</button>
+        </div>
+      </section>
+    </div>
+  </template>
+</div>
+{% endblock %}
+
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/poll.js' %}"></script>
+{% endblock %}
