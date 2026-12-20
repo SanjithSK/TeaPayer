@@ -1,0 +1,8 @@
+<nav class="flex flex-wrap gap-2 mb-5" aria-label="Group navigation">
+  <a href="{% url 'tea:group_home' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'home' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">Today</a>
+  <a href="{% url 'tea:group_fairness' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'fairness' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">Fairness</a>
+  <a href="{% url 'tea:group_unpaid' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'unpaid' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">Unpaid</a>
+  <a href="{% url 'tea:group_history' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'history' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">History</a>
+  <a href="{% url 'tea:group_menu' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'menu' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">Menu</a>
+  <a href="{% url 'tea:group_settings' code=group.code %}" class="retro-btn px-3.5 py-2 text-base {% if nav == 'settings' %}retro-btn-mustard{% else %}retro-btn-cream{% endif %}">Settings</a>
+</nav>

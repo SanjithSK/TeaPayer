@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+
+{% block title %}Settings — {{ group.name }} — ChaiRound{% endblock %}
+
+{% block content %}
+<div class="mt-2 space-y-5">
+  {% include "tea/_group_nav.html" with nav="settings" %}
+
+  <section class="retro-card p-5 sm:p-6 space-y-4">
+    <h1 class="font-display text-3xl">Group settings</h1>
+    {% if invite_msg %}
+    <div class="p-3.5 rounded-xl border-2 border-[var(--border-color)] font-semibold" style="background-color: var(--teal); color: #FFF8E7;">{{ invite_msg }}</div>
+    {% endif %}
+
+    {% if is_admin %}
+    <div class="retro-ticket p-4 space-y-3">
+      <div class="text-base font-bold">Invite link</div>
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="text" readonly value="{{ invite_url }}" class="retro-input flex-1 px-3 py-2" />
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="regen_invite" />
+          <button type="submit" class="retro-btn retro-btn-cream px-3.5 py-2 text-base">Regenerate</button>
+        </form>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="toggle_invite" />
+          <button type="submit" class="retro-btn retro-btn-pink px-3.5 py-2 text-base">
+            {% if group.invite_enabled %}Disable{% else %}Enable{% endif %}
+          </button>
+        </form>
+      </div>
+      <form method="post" class="flex flex-wrap gap-2 pt-2">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="invite_email" />
+        <input type="email" name="email" required placeholder="Invite colleague by email..." class="retro-input flex-1 px-3 py-2" />
+        <button type="submit" class="retro-btn retro-btn-mustard">Send invite</button>
+      </form>
+    </div>
+
+    <form method="post" class="retro-ticket p-4 space-y-4">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="update_schedule" />
+      <div class="text-base font-bold">Schedule &amp; name</div>
+      <input type="text" name="name" value="{{ group.name }}" required class="retro-input w-full px-3 py-2" />
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-sm font-semibold mb-1">Opens at</label>
+          <input type="time" name="poll_open_time" value="{{ group.poll_open_time|time:'H:i' }}" class="retro-input w-full px-3 py-2" />
+        </div>
+        <div>
+          <label class="block text-sm font-semibold mb-1">Closes at</label>
+          <input type="time" name="poll_close_time" value="{{ group.poll_close_time|time:'H:i' }}" class="retro-input w-full px-3 py-2" />
+        </div>
+      </div>
+      <button type="submit" class="retro-btn retro-btn-orange">Save schedule</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="retro-card p-5 sm:p-6 space-y-3">
+    <h2 class="text-xl font-bold">Members ({{ members|length }})</h2>
+    <div class="space-y-2">
+      {% for m in members %}
+      <div class="retro-ticket p-3 flex flex-wrap items-center justify-between gap-2">
+        <span class="text-lg font-semibold">{{ m.display_name }} <span class="retro-badge ml-1">{{ m.get_role_display }}</span></span>
+        {% if is_admin and m.id != membership.id %}
+        <div class="flex gap-2">
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="toggle_role" />
+            <input type="hidden" name="member_id" value="{{ m.id }}" />
+            <button type="submit" class="retro-btn retro-btn-cream px-3 py-1 min-h-[40px] text-sm">
+              {% if m.role == 'admin' %}Demote{% else %}Make admin{% endif %}
+            </button>
+          </form>
+          <form method="post" onsubmit="return confirm('Remove {{ m.display_name }}? History is kept.');">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="remove_member" />
+            <input type="hidden" name="member_id" value="{{ m.id }}" />
+            <button type="submit" class="retro-btn retro-btn-tomato px-3 py-1 min-h-[40px] text-sm">Remove</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <form method="post" onsubmit="return confirm('Leave {{ group.name }}?');" class="pt-2">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="leave_group" />
+      <button type="submit" class="retro-btn retro-btn-pink">Leave group</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

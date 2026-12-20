@@ -1,0 +1,61 @@
+import json
+from channels.db import database_sync_to_async
+from channels.generic.websocket import AsyncWebsocketConsumer
+
+from .models import Group, Membership, Poll
+from .poll_service import build_poll_state
+
+
+class GroupPollConsumer(AsyncWebsocketConsumer):
+    async def connect(self):
+        self.group_code = self.scope["url_route"]["kwargs"]["code"].upper()
+        self.ws_group_name = f"tea_group_{self.group_code}"
+        user = self.scope.get("user")
+
+        if not user or not user.is_authenticated:
+            await self.close(code=4001)
+            return
+
+        is_member = await self._check_membership(user.id)
+        if not is_member:
+            await self.close(code=4003)
+            return
+
+        await self.channel_layer.group_add(self.ws_group_name, self.channel_name)
+        await self.accept()
+
+        state = await self._get_latest_state()
+        if state:
+            await self.send(text_data=json.dumps({"type": "poll_state", "state": state}))
+
+    async def disconnect(self, close_code):
+        if hasattr(self, "ws_group_name"):
+            await self.channel_layer.group_discard(self.ws_group_name, self.channel_name)
+
+    async def broadcast_poll_state(self, event):
+        await self.send(text_data=json.dumps({"type": "poll_state", "state": event["state"]}))
+
+    async def broadcast_payer_picked(self, event):
+        await self.send(
+            text_data=json.dumps(
+                {
+                    "type": "payer_picked",
+                    "state": event["state"],
+                    "pick": event["pick"],
+                }
+            )
+        )
+
+    @database_sync_to_async
+    def _check_membership(self, user_id: int) -> bool:
+        return Membership.objects.filter(
+            group__code=self.group_code, user_id=user_id, active=True
+        ).exists()
+
+    @database_sync_to_async
+    def _get_latest_state(self):
+        group = Group.objects.filter(code=self.group_code).first()
+        if not group:
+            return None
+        poll = group.polls.order_by("-date").first()
+        return build_poll_state(poll) if poll else None

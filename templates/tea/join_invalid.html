@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+
+{% block title %}Invalid Invite — ChaiRound{% endblock %}
+
+{% block content %}
+<div class="mt-8 max-w-md mx-auto">
+  <section class="retro-card p-6 sm:p-8 space-y-4">
+    <h1 class="font-display text-3xl">Invalid invite</h1>
+    <p class="text-lg" style="color: var(--text-muted);">This invite link is invalid or has been disabled by the group admin.</p>
+    <a href="{% url 'tea:home' %}" class="retro-btn retro-btn-mustard w-full">Back to home</a>
+  </section>
+</div>
+{% endblock %}

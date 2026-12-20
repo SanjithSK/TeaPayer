@@ -1,0 +1,210 @@
+:root {
+  --bg-page: #F6E7C8;
+  --surface-card: #FFF8E7;
+  --surface-alt: #EFE0C0;
+  --text-main: #2B1A10;
+  --text-muted: #5C3D28;
+  --text-placeholder: #6A4E3B;
+
+  --burnt-orange: #E2672B;
+  --mustard: #F2B33D;
+  --teal: #1F6662;
+  --tomato: #B83A27;
+  --dusty-pink: #E9A38F;
+
+  --border-color: #2B1A10;
+  --shadow-color: #2B1A10;
+  --focus-ring: #1F6662;
+
+  --font-display: 'Shrikhand', Georgia, serif;
+  --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+}
+
+html.dark {
+  --bg-page: #1E130D;
+  --surface-card: #2B1A10;
+  --surface-alt: #3A2417;
+  --text-main: #FFF8E7;
+  --text-muted: #DFC9A6;
+  --text-placeholder: #C9B08A;
+
+  --burnt-orange: #E2672B;
+  --mustard: #F2B33D;
+  --teal: #1F6662;
+  --tomato: #B83A27;
+  --dusty-pink: #E9A38F;
+
+  --border-color: #FFF8E7;
+  --shadow-color: #0E0805;
+  --focus-ring: #F2B33D;
+}
+
+body {
+  font-family: var(--font-body);
+  font-size: 18px;
+  line-height: 1.5;
+  font-weight: 500;
+  background-color: var(--bg-page);
+  color: var(--text-main);
+  position: relative;
+  overflow-x: hidden;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Very low-contrast background pattern only; never directly behind text */
+.retro-bg-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: radial-gradient(var(--border-color) 0.75px, transparent 0.75px);
+  background-size: 24px 24px;
+  opacity: 0.06;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+
+.prose-limit {
+  max-width: 60ch;
+}
+
+/* Visible 3px focus ring on all interactive elements */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Solid, opaque cards with 3px border and hard offset shadow */
+.retro-card {
+  background-color: var(--surface-card);
+  color: var(--text-main);
+  border: 3px solid var(--border-color);
+  border-radius: 20px;
+  box-shadow: 5px 5px 0 var(--shadow-color);
+}
+
+.retro-ticket {
+  border: 2px dashed var(--border-color);
+  border-radius: 14px;
+}
+
+/* Chunky high-contrast buttons: min height 52px, min tap target 44px, 18px+ semi-bold */
+.retro-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 52px;
+  min-width: 44px;
+  padding: 0.75rem 1.25rem;
+  font-family: var(--font-body);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  border: 3px solid var(--border-color);
+  border-radius: 14px;
+  box-shadow: 4px 4px 0 var(--shadow-color);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.15s ease;
+}
+
+.retro-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 var(--shadow-color);
+}
+
+.retro-btn:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: 1px 1px 0 var(--shadow-color);
+}
+
+.retro-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: 2px 2px 0 var(--shadow-color);
+}
+
+/* Verified WCAG AA button variants */
+.retro-btn-orange {
+  background-color: var(--burnt-orange);
+  color: #2B1A10;
+}
+
+.retro-btn-mustard {
+  background-color: var(--mustard);
+  color: #2B1A10;
+}
+
+.retro-btn-teal {
+  background-color: var(--teal);
+  color: #FFF8E7;
+}
+
+.retro-btn-tomato {
+  background-color: var(--tomato);
+  color: #FFF8E7;
+}
+
+.retro-btn-pink {
+  background-color: var(--dusty-pink);
+  color: #2B1A10;
+}
+
+.retro-btn-cream {
+  background-color: var(--surface-card);
+  color: var(--text-main);
+}
+
+/* Inputs: solid card/page background, 2px dark border, 18px font */
+.retro-input {
+  background-color: var(--surface-card);
+  color: var(--text-main);
+  border: 2px solid var(--border-color);
+  border-radius: 14px;
+  font-family: var(--font-body);
+  font-size: 18px;
+  font-weight: 500;
+  min-height: 52px;
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+
+html.dark .retro-input {
+  background-color: var(--bg-page);
+}
+
+.retro-input::placeholder {
+  color: var(--text-placeholder);
+  opacity: 1;
+}
+
+/* Badges: 14px minimum, sentence case */
+.retro-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.2;
+  border: 2px solid var(--border-color);
+  border-radius: 9999px;
+  padding: 0.3rem 0.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .retro-btn,
+  .retro-card,
+  * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,96 @@
+{% extends "analytics/base_dashboard.html" %}
+
+{% block title %}Audience — SpinVote Analytics{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <h1 class="text-2xl font-semibold">Audience</h1>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <section class="dash-card p-5 space-y-3">
+      <h2 class="text-base font-semibold">New vs returning visitors</h2>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="p-3 rounded-lg border" style="border-color: var(--dash-border);">
+          <div class="text-xs font-medium" style="color: var(--dash-muted);">New</div>
+          <div class="text-2xl font-semibold">{{ audience.new_vs_returning.new }}</div>
+        </div>
+        <div class="p-3 rounded-lg border" style="border-color: var(--dash-border);">
+          <div class="text-xs font-medium" style="color: var(--dash-muted);">Returning</div>
+          <div class="text-2xl font-semibold">{{ audience.new_vs_returning.returning }}</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="dash-card p-5 space-y-3">
+      <h2 class="text-base font-semibold">Device split</h2>
+      <div class="h-44">
+        <canvas id="deviceChart"></canvas>
+      </div>
+    </section>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+    <section class="dash-card p-5 space-y-3">
+      <h2 class="text-base font-semibold">Top browsers</h2>
+      <ul class="space-y-2">
+        {% for row in audience.browsers %}
+        <li class="flex justify-between border-b pb-1.5" style="border-color: var(--dash-border);">
+          <span>{{ row.browser }}</span><span class="font-semibold">{{ row.count }}</span>
+        </li>
+        {% empty %}<li style="color: var(--dash-muted);">No data yet.</li>{% endfor %}
+      </ul>
+    </section>
+
+    <section class="dash-card p-5 space-y-3">
+      <h2 class="text-base font-semibold">Operating systems</h2>
+      <ul class="space-y-2">
+        {% for row in audience.oses %}
+        <li class="flex justify-between border-b pb-1.5" style="border-color: var(--dash-border);">
+          <span>{{ row.os }}</span><span class="font-semibold">{{ row.count }}</span>
+        </li>
+        {% empty %}<li style="color: var(--dash-muted);">No data yet.</li>{% endfor %}
+      </ul>
+    </section>
+
+    <section class="dash-card p-5 space-y-3">
+      <h2 class="text-base font-semibold">Top countries</h2>
+      <ul class="space-y-2">
+        {% for row in audience.countries %}
+        <li class="flex justify-between border-b pb-1.5" style="border-color: var(--dash-border);">
+          <span>{{ row.country }}</span><span class="font-semibold">{{ row.count }}</span>
+        </li>
+        {% empty %}<li style="color: var(--dash-muted);">No GeoIP data.</li>{% endfor %}
+      </ul>
+    </section>
+
+    <section class="dash-card p-5 space-y-3">
+      <h2 class="text-base font-semibold">Top referrers &amp; UTM campaigns</h2>
+      <ul class="space-y-2">
+        {% for row in audience.referrers %}
+        <li class="flex justify-between border-b pb-1.5" style="border-color: var(--dash-border);">
+          <span>{{ row.referrer_domain }}</span><span class="font-semibold">{{ row.count }}</span>
+        </li>
+        {% empty %}<li style="color: var(--dash-muted);">No referrers recorded.</li>{% endfor %}
+      </ul>
+    </section>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  const aud = {{ audience_json|safe }};
+  new Chart(document.getElementById('deviceChart').getContext('2d'), {
+    type: 'doughnut',
+    data: {
+      labels: aud.devices.length ? aud.devices.map(d => d.device_type) : ['No data'],
+      datasets: [{
+        data: aud.devices.length ? aud.devices.map(d => d.count) : [1],
+        backgroundColor: ['#4F46E5', '#64748B', '#CBD5E1'],
+        borderWidth: 0,
+      }],
+    },
+    options: { responsive: true, maintainAspectRatio: false },
+  });
+</script>
+{% endblock %}

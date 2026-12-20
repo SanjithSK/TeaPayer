@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}Create Group — ChaiRound{% endblock %}
+
+{% block content %}
+<div class="mt-6 max-w-lg mx-auto">
+  <section class="retro-card p-6 sm:p-8 space-y-5">
+    <h1 class="font-display text-3xl sm:text-4xl">New group</h1>
+    {% if error %}
+    <div class="p-4 rounded-xl border-2 border-[var(--border-color)] text-base font-semibold" style="background-color: var(--tomato); color: #FFF8E7;">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" class="retro-ticket p-4 sm:p-5 space-y-4">
+      {% csrf_token %}
+      <div>
+        <label for="name" class="block text-base font-semibold mb-1.5">Group name</label>
+        <input id="name" type="text" name="name" required maxlength="80" placeholder="e.g. 4pm Tea" class="retro-input w-full px-4 py-3" />
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label for="open_time" class="block text-base font-semibold mb-1.5">Poll opens</label>
+          <input id="open_time" type="time" name="poll_open_time" value="15:15" class="retro-input w-full px-3 py-2.5" />
+        </div>
+        <div>
+          <label for="close_time" class="block text-base font-semibold mb-1.5">Poll closes</label>
+          <input id="close_time" type="time" name="poll_close_time" value="15:45" class="retro-input w-full px-3 py-2.5" />
+        </div>
+      </div>
+
+      <div>
+        <div class="text-base font-semibold mb-2">Active weekdays</div>
+        <div class="flex flex-wrap gap-2">
+          {% for val, label in "0:Mon,1:Tue,2:Wed,3:Thu,4:Fri,5:Sat,6:Sun"|cut:"" %}{% endfor %}
+          <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border-2 border-[var(--border-color)] text-sm font-semibold"><input type="checkbox" name="weekdays" value="0" checked /> Mon</label>
+          <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border-2 border-[var(--border-color)] text-sm font-semibold"><input type="checkbox" name="weekdays" value="1" checked /> Tue</label>
+          <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border-2 border-[var(--border-color)] text-sm font-semibold"><input type="checkbox" name="weekdays" value="2" checked /> Wed</label>
+          <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border-2 border-[var(--border-color)] text-sm font-semibold"><input type="checkbox" name="weekdays" value="3" checked /> Thu</label>
+          <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border-2 border-[var(--border-color)] text-sm font-semibold"><input type="checkbox" name="weekdays" value="4" checked /> Fri</label>
+          <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border-2 border-[var(--border-color)] text-sm font-semibold"><input type="checkbox" name="weekdays" value="5" /> Sat</label>
+          <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border-2 border-[var(--border-color)] text-sm font-semibold"><input type="checkbox" name="weekdays" value="6" /> Sun</label>
+        </div>
+      </div>
+
+      <button type="submit" class="retro-btn retro-btn-orange w-full">Create group</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

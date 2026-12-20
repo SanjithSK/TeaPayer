@@ -1,0 +1,58 @@
+{% extends "analytics/base_dashboard.html" %}
+
+{% block title %}Activity — SpinVote Analytics{% endblock %}
+{% block date_filter %}{% endblock %}
+
+{% block content %}
+<div class="space-y-5">
+  <div class="flex items-center justify-between">
+    <h1 class="text-2xl font-semibold">Activity feed</h1>
+    <span class="text-xs font-medium px-2.5 py-1 rounded-md border" style="border-color: var(--dash-border); color: var(--dash-muted);">
+      Polling every 10s
+    </span>
+  </div>
+
+  <section x-data="activityFeed()" x-init="startPolling()" class="dash-card p-5">
+    <ul class="space-y-2.5 text-sm">
+      <template x-for="ev in events" :key="ev.id">
+        <li class="flex items-center justify-between gap-2 border-b pb-2" style="border-color: var(--dash-border);">
+          <div>
+            <span class="font-medium" x-text="ev.name"></span>
+            <span x-show="ev.room_code" class="ml-2 text-xs px-2 py-0.5 rounded border" style="border-color: var(--dash-border);" x-text="ev.room_code"></span>
+          </div>
+          <span style="color: var(--dash-muted);" x-text="ev.timestamp"></span>
+        </li>
+      </template>
+      <template x-if="events.length === 0">
+        <li style="color: var(--dash-muted);">No events recorded yet.</li>
+      </template>
+    </ul>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  const INITIAL_EVENTS = [
+    {% for ev in events %}
+    { id: {{ ev.id }}, name: "{{ ev.get_name_display|escapejs }}", room_code: "{{ ev.room_code|escapejs }}", timestamp: "{{ ev.timestamp|date:'Y-m-d H:i:s' }}" }{% if not forloop.last %},{% endif %}
+    {% endfor %}
+  ];
+  function activityFeed() {
+    return {
+      events: INITIAL_EVENTS,
+      startPolling() {
+        setInterval(async () => {
+          try {
+            const resp = await fetch("{% url 'analytics:activity_json' %}");
+            if (resp.ok) {
+              const data = await resp.json();
+              this.events = data.events;
+            }
+          } catch (e) {}
+        }, 10000);
+      },
+    };
+  }
+</script>
+{% endblock %}

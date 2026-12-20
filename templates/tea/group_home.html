@@ -1,0 +1,377 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{{ group.name }} — ChaiRound{% endblock %}
+
+{% block content %}
+<div x-data="chaiPollRoom()" x-init="init()" class="mt-2 space-y-5">
+  {% include "tea/_group_nav.html" with nav="home" %}
+
+  <!-- Group Header Card -->
+  <section class="retro-card p-5 sm:p-6 flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <div class="flex flex-wrap items-center gap-2 mb-1.5">
+        <span class="retro-badge" style="background-color: var(--surface-alt);">{{ group.code }}</span>
+        {% if poll %}
+          <span class="retro-badge" style="{% if poll.status == 'open' %}background-color: var(--teal); color: #FFF8E7;{% else %}background-color: var(--mustard); color: #2B1A10;{% endif %}">
+            {{ poll.get_status_display }}
+          </span>
+        {% endif %}
+      </div>
+      <h1 class="text-2xl sm:text-3xl font-bold">{{ group.name }}</h1>
+      {% if poll %}
+      <p class="text-base mt-1" style="color: var(--text-muted);">
+        Shop: <strong>{{ poll.shop.name|default:"No shop selected" }}</strong> · Closes {{ poll.closes_at|date:"g:i A" }}
+      </p>
+      {% endif %}
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="{{ whatsapp_url }}" target="_blank" rel="noopener" class="retro-btn retro-btn-teal">
+        Share on WhatsApp
+      </a>
+    </div>
+  </section>
+
+  {% if not poll %}
+  <section class="retro-card p-6 space-y-4">
+    <h2 class="text-xl font-bold">No poll open today</h2>
+    <p class="text-base" style="color: var(--text-muted);">
+      Polls open automatically on active weekdays at {{ group.poll_open_time|time:"g:i A" }}.
+    </p>
+    {% if is_admin %}
+    <form method="post" action="{% url 'tea:poll_open_now' code=group.code %}">
+      {% csrf_token %}
+      <button type="submit" class="retro-btn retro-btn-orange">Open today's poll now</button>
+    </form>
+    {% endif %}
+  </section>
+
+  {% else %}
+    <!-- Spinner Wheel (plays when payer_picked event arrives over WS) -->
+    <section x-show="spinnerActive" x-cloak class="retro-card p-6 space-y-4">
+      <h2 class="font-display text-3xl sm:text-4xl">Picking payer!</h2>
+      <div class="relative mx-auto w-[290px] h-[290px] sm:w-[330px] sm:h-[330px] flex items-center justify-center">
+        <div class="absolute -top-3 left-1/2 -translate-x-1/2 z-20" aria-hidden="true">
+          <svg width="36" height="36" viewBox="0 0 36 36">
+            <polygon points="18,34 3,4 33,4" fill="#B83A27" stroke="#2B1A10" stroke-width="3" stroke-linejoin="round"/>
+            <circle cx="18" cy="10" r="3.5" fill="#F2B33D"/>
+          </svg>
+        </div>
+        <canvas id="chai-wheel-canvas" width="340" height="340" class="w-full h-full rounded-full"></canvas>
+      </div>
+      <div class="retro-ticket p-4">
+        <div class="text-sm font-bold mb-1" style="color: var(--text-muted);">Eligible candidates:</div>
+        <div class="flex flex-wrap gap-2">
+          <template x-for="(c, idx) in spinnerCandidates" :key="c.id">
+            <span class="retro-badge" x-text="c.name"></span>
+          </template>
+        </div>
+      </div>
+    </section>
+
+    {% if poll.status == 'open' %}
+    <!-- Voting Form -->
+    <section class="retro-card p-5 sm:p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-xl font-bold">Your order</h2>
+        {% if last_order and last_order.item %}
+        <button type="button" @click="applyUsual('{{ last_order.item.id }}', {{ last_order.quantity }})" class="retro-btn retro-btn-cream px-3.5 py-2 text-base">
+          My usual ({{ last_order.item.name }} × {{ last_order.quantity }})
+        </button>
+        {% endif %}
+      </div>
+
+      <form method="post" class="space-y-4">
+        {% csrf_token %}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <template x-for="item in state.items" :key="item.id">
+            <label
+              class="retro-card p-4 flex items-center justify-between gap-3 cursor-pointer"
+              :style="selectedChoice == String(item.id) ? 'border-width: 4px; border-color: var(--burnt-orange);' : ''"
+            >
+              <span class="flex items-center gap-2.5">
+                <input type="radio" name="choice" :value="item.id" x-model="selectedChoice" class="w-5 h-5" />
+                <span class="text-lg font-semibold" x-text="item.name"></span>
+              </span>
+              <span class="retro-badge" style="background-color: var(--mustard); color: #2B1A10;" x-text="`Rs.${item.price}`"></span>
+            </label>
+          </template>
+
+          <label
+            class="retro-card p-4 flex items-center gap-3 cursor-pointer"
+            :style="selectedChoice === 'skip' ? 'border-width: 4px; border-color: var(--burnt-orange);' : ''"
+          >
+            <input type="radio" name="choice" value="skip" x-model="selectedChoice" class="w-5 h-5" />
+            <span class="text-lg font-semibold">Not today</span>
+          </label>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <div x-show="selectedChoice !== 'skip'" class="flex items-center gap-2">
+            <label for="qty" class="text-base font-semibold">Qty:</label>
+            <select id="qty" name="quantity" x-model="quantity" class="retro-input px-3 py-2 w-20">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+            </select>
+          </div>
+
+          <button type="submit" :disabled="!selectedChoice" class="retro-btn retro-btn-orange">
+            Save my vote
+          </button>
+        </div>
+      </form>
+    </section>
+    {% endif %}
+
+    {% if pick %}
+    <!-- Payer & Bill Card -->
+    <section x-show="!spinnerActive" class="retro-card p-6 space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span class="retro-badge mb-2" style="background-color: var(--mustard); color: #2B1A10;">
+            {{ pick.get_kind_display }}
+          </span>
+          <h2 class="font-display text-3xl sm:text-4xl">{{ pick.member.display_name }} pays!</h2>
+        </div>
+        {% if bill %}
+        <div class="retro-card px-4 py-2.5 text-xl font-bold" style="background-color: var(--mustard); color: #2B1A10;">
+          Total: Rs.{{ bill.total_amount }}
+        </div>
+        {% endif %}
+      </div>
+
+      {% if my_line %}
+      <div class="retro-ticket p-4 sm:p-5 space-y-3">
+        {% if is_payer %}
+          <div class="text-lg font-bold">Your share: Rs.{{ my_line.amount }} (auto-settled as payer)</div>
+        {% else %}
+          <div class="text-xl font-bold">
+            You owe {{ bill.payer.display_name }} Rs.{{ my_line.amount }} for today's tea
+          </div>
+          <div class="text-base" style="color: var(--text-muted);">
+            Status: <strong>{{ my_line.payment.get_status_display }}</strong>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 pt-1">
+            {% if my_line.payment.status == 'pending' %}
+            <form method="post" action="{% url 'tea:payment_mark_paid' code=group.code payment_id=my_line.payment.id %}">
+              {% csrf_token %}
+              <button type="submit" class="retro-btn retro-btn-teal">I paid</button>
+            </form>
+            {% endif %}
+            {% if upi_url %}
+            <a href="{{ upi_url }}" class="retro-btn retro-btn-mustard">Pay with UPI</a>
+            {% endif %}
+          </div>
+          {% if upi_qr_svg %}
+          <div class="pt-3 flex items-center gap-4">
+            <div class="p-2 rounded-xl border-2 border-[var(--border-color)] bg-white">{{ upi_qr_svg|safe }}</div>
+            <span class="text-sm" style="color: var(--text-muted);">Scan with any UPI app</span>
+          </div>
+          {% endif %}
+        {% endif %}
+      </div>
+      {% endif %}
+
+      {% if bill and is_payer or bill and is_admin %}
+      <div class="space-y-3 pt-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-xl font-bold">Payment checklist</h3>
+          <form method="post" action="{% url 'tea:payment_confirm_all' code=group.code bill_id=bill.id %}">
+            {% csrf_token %}
+            <button type="submit" class="retro-btn retro-btn-teal px-4 py-2 text-base">Mark all received</button>
+          </form>
+        </div>
+
+        <div class="space-y-2">
+          {% for ln in bill_lines %}
+          <div class="retro-ticket p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="font-bold text-lg">{{ ln.member.display_name }} — Rs.{{ ln.amount }}</div>
+              <div class="text-sm" style="color: var(--text-muted);">
+                {{ ln.item_name_snapshot }} × {{ ln.quantity }} · {{ ln.payment.get_status_display }}
+              </div>
+            </div>
+            {% if ln.payment.status != 'confirmed' %}
+            <form method="post" action="{% url 'tea:payment_confirm' code=group.code payment_id=ln.payment.id %}">
+              {% csrf_token %}
+              <button type="submit" class="retro-btn retro-btn-mustard px-3.5 py-2 text-base">Mark received</button>
+            </form>
+            {% else %}
+            <span class="retro-badge" style="background-color: var(--teal); color: #FFF8E7;">✓ Confirmed</span>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <!-- Live Group Votes Panel -->
+    <section class="retro-card p-5 sm:p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-xl font-bold">Live orders</h2>
+        <span class="retro-badge" x-text="`${state.voted_count} / ${state.total_members} voted`"></span>
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        <template x-for="item in state.items" :key="item.id">
+          <span x-show="item.count > 0" class="retro-badge" style="background-color: var(--mustard); color: #2B1A10;" x-text="`${item.name}: ${item.count}`"></span>
+        </template>
+      </div>
+
+      <ul class="space-y-2">
+        <template x-for="m in state.members" :key="m.id">
+          <li class="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[var(--border-color)] pb-2 text-base">
+            <span class="font-semibold" x-text="m.name"></span>
+            <span class="font-medium" :style="m.has_voted ? 'color: var(--text-main);' : 'color: var(--text-muted);'" x-text="m.choice"></span>
+          </li>
+        </template>
+      </ul>
+    </section>
+
+    {% if is_admin %}
+    <!-- Admin Poll & Re-pick Controls -->
+    <section class="retro-card p-5 space-y-4">
+      <h2 class="text-lg font-bold">Admin controls</h2>
+      {% if poll.status == 'open' %}
+      <div class="flex flex-wrap gap-2.5">
+        <form method="post" action="{% url 'tea:poll_extend' code=group.code %}">
+          {% csrf_token %}
+          <button type="submit" class="retro-btn retro-btn-cream">Extend +15m</button>
+        </form>
+        <form method="post" action="{% url 'tea:poll_skip_today' code=group.code %}">
+          {% csrf_token %}
+          <button type="submit" class="retro-btn retro-btn-pink">Skip today</button>
+        </form>
+        <form method="post" action="{% url 'tea:poll_close_now' code=group.code %}">
+          {% csrf_token %}
+          <button type="submit" class="retro-btn retro-btn-orange">Close &amp; pick payer</button>
+        </form>
+      </div>
+      {% elif pick and not bill.is_locked %}
+      <form method="post" action="{% url 'tea:poll_repick' code=group.code %}" class="retro-ticket p-4 space-y-3">
+        {% csrf_token %}
+        <div class="font-semibold text-base">Re-pick payer</div>
+        <div class="flex flex-wrap gap-3">
+          <label class="inline-flex items-center gap-2 text-base"><input type="radio" name="mode" value="mark_absent" checked /> Mark {{ pick.member.display_name }} absent</label>
+          <label class="inline-flex items-center gap-2 text-base"><input type="radio" name="mode" value="just_repick" /> Just re-pick</label>
+          <label class="inline-flex items-center gap-2 text-base"><input type="radio" name="mode" value="manual" /> Choose manually</label>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <select name="manual_member_id" class="retro-input px-3 py-2">
+            {% for am in active_members %}
+            <option value="{{ am.id }}">{{ am.display_name }}</option>
+            {% endfor %}
+          </select>
+          <input type="text" name="reason" placeholder="Reason (for audit log)" class="retro-input flex-1 px-3 py-2" />
+          <button type="submit" class="retro-btn retro-btn-tomato">Apply re-pick</button>
+        </div>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  const INITIAL_POLL_STATE = {{ poll_state_json|safe }};
+  const GROUP_CODE = "{{ group.code }}";
+  const INITIAL_CHOICE = "{% if my_vote %}{% if my_vote.is_skip %}skip{% else %}{{ my_vote.item_id }}{% endif %}{% endif %}";
+  const INITIAL_QTY = "{{ my_vote.quantity|default:1 }}";
+
+  const WHEEL_SEGMENTS = [
+    { bg: '#F2B33D', fg: '#2B1A10' },
+    { bg: '#1F6662', fg: '#FFF8E7' },
+    { bg: '#E9A38F', fg: '#2B1A10' },
+    { bg: '#B83A27', fg: '#FFF8E7' },
+    { bg: '#E2672B', fg: '#2B1A10' },
+  ];
+
+  function chaiPollRoom() {
+    return {
+      state: INITIAL_POLL_STATE || { items: [], members: [], voted_count: 0, total_members: 0 },
+      selectedChoice: INITIAL_CHOICE,
+      quantity: INITIAL_QTY,
+      spinnerActive: false,
+      spinnerCandidates: [],
+      wheelRotation: 0,
+      ws: null,
+
+      init() {
+        if (!INITIAL_POLL_STATE) return;
+        const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+        this.ws = new WebSocket(`${scheme}://${window.location.host}/ws/groups/${GROUP_CODE}/`);
+        this.ws.onmessage = (e) => {
+          const data = JSON.parse(e.data);
+          if (data.type === 'poll_state' && data.state) {
+            this.state = data.state;
+          } else if (data.type === 'payer_picked' && data.pick?.spinner) {
+            this.state = data.state;
+            this.runSpinner(data.pick.spinner);
+          }
+        };
+      },
+
+      applyUsual(itemId, qty) {
+        this.selectedChoice = String(itemId);
+        this.quantity = String(qty);
+      },
+
+      runSpinner(spinner) {
+        const cands = spinner.candidates || [];
+        if (!cands.length) return;
+        this.spinnerCandidates = cands;
+        this.spinnerActive = true;
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const duration = reduced ? 100 : (spinner.duration_ms || 4200);
+
+        this.$nextTick(() => {
+          const canvas = document.getElementById('chai-wheel-canvas');
+          if (!canvas) return;
+          const ctx = canvas.getContext('2d');
+          const n = cands.length;
+          const slice = (2 * Math.PI) / n;
+          const targetBase = -Math.PI / 2 - (spinner.winner_index + spinner.slice_offset) * slice;
+          const norm = ((targetBase - this.wheelRotation) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+          const startRot = this.wheelRotation;
+          const totalDelta = (reduced ? 0 : spinner.extra_rotations * 2 * Math.PI) + norm;
+          const start = performance.now();
+          const easeOut = (t) => 1 - Math.pow(1 - t, 4);
+
+          const draw = (rot) => {
+            const cx = canvas.width / 2, cy = canvas.height / 2, r = cx - 24;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.beginPath(); ctx.arc(cx, cy, cx - 6, 0, 2 * Math.PI); ctx.fillStyle = '#2B1A10'; ctx.fill();
+            for (let i = 0; i < n; i++) {
+              const a0 = rot + i * slice, a1 = a0 + slice, seg = WHEEL_SEGMENTS[i % WHEEL_SEGMENTS.length];
+              ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a0, a1); ctx.closePath();
+              ctx.fillStyle = seg.bg; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#2B1A10'; ctx.stroke();
+              ctx.save(); ctx.translate(cx, cy); ctx.rotate(a0 + slice / 2); ctx.textAlign = 'right';
+              ctx.fillStyle = seg.fg; ctx.font = '700 18px "DM Sans", sans-serif';
+              const lbl = cands[i].name.length > 11 ? cands[i].name.slice(0, 10) + '…' : cands[i].name;
+              ctx.fillText(lbl, r - 12, 6); ctx.restore();
+            }
+            ctx.beginPath(); ctx.arc(cx, cy, 18, 0, 2 * Math.PI); ctx.fillStyle = '#FFF8E7'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#2B1A10'; ctx.stroke();
+          };
+
+          const frame = (now) => {
+            const t = Math.min((now - start) / duration, 1);
+            this.wheelRotation = startRot + totalDelta * easeOut(t);
+            draw(this.wheelRotation);
+            if (t < 1) requestAnimationFrame(frame);
+            else setTimeout(() => { this.spinnerActive = false; window.location.reload(); }, 800);
+          };
+          requestAnimationFrame(frame);
+        });
+      },
+    };
+  }
+</script>
+{% endblock %}

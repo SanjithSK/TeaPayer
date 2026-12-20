@@ -1,0 +1,96 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en" class="h-full" x-data="{ dark: localStorage.getItem('spinvote_theme') === 'dark', mobileNav: false }" :class="{ 'dark': dark }">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>{% block title %}SpinVote Analytics{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'favicon.svg' %}" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config = { darkMode: 'class' };</script>
+  <link rel="stylesheet" href="{% static 'css/dashboard.css' %}" />
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <style>[x-cloak] { display: none !important; }</style>
+</head>
+<body class="min-h-full antialiased">
+  <div class="min-h-screen flex flex-col lg:flex-row">
+    <!-- Left Sidebar -->
+    <aside
+      class="w-full lg:w-60 shrink-0 border-b lg:border-b-0 lg:border-r"
+      style="background-color: var(--dash-surface); border-color: var(--dash-border);"
+    >
+      <div class="px-4 py-3.5 flex items-center justify-between lg:border-b" style="border-color: var(--dash-border);">
+        <a href="{% url 'analytics:overview' %}" class="flex items-center gap-2 font-semibold text-base" style="color: var(--dash-text);">
+          <span class="w-2.5 h-2.5 rounded-full" style="background-color: var(--dash-accent);"></span>
+          <span>SpinVote Analytics</span>
+        </a>
+        <button
+          type="button"
+          @click="mobileNav = !mobileNav"
+          class="lg:hidden dash-btn dash-btn-secondary px-2.5 py-1.5"
+          aria-label="Toggle navigation"
+        >
+          Menu
+        </button>
+      </div>
+
+      <nav class="p-3 space-y-1 lg:block" :class="mobileNav ? 'block' : 'hidden'">
+        <a href="{% url 'analytics:overview' %}" class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_tab == 'overview' %}text-white{% endif %}" style="{% if active_tab == 'overview' %}background-color: var(--dash-accent);{% else %}color: var(--dash-muted);{% endif %}">Overview</a>
+        <a href="{% url 'analytics:audience' %}" class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_tab == 'audience' %}text-white{% endif %}" style="{% if active_tab == 'audience' %}background-color: var(--dash-accent);{% else %}color: var(--dash-muted);{% endif %}">Audience</a>
+        <a href="{% url 'analytics:rooms' %}" class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_tab == 'rooms' %}text-white{% endif %}" style="{% if active_tab == 'rooms' %}background-color: var(--dash-accent);{% else %}color: var(--dash-muted);{% endif %}">Rooms</a>
+        <a href="{% url 'analytics:popular' %}" class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_tab == 'popular' %}text-white{% endif %}" style="{% if active_tab == 'popular' %}background-color: var(--dash-accent);{% else %}color: var(--dash-muted);{% endif %}">Popular choices</a>
+        <a href="{% url 'analytics:funnel' %}" class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_tab == 'funnel' %}text-white{% endif %}" style="{% if active_tab == 'funnel' %}background-color: var(--dash-accent);{% else %}color: var(--dash-muted);{% endif %}">Funnel</a>
+        <a href="{% url 'analytics:activity' %}" class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_tab == 'activity' %}text-white{% endif %}" style="{% if active_tab == 'activity' %}background-color: var(--dash-accent);{% else %}color: var(--dash-muted);{% endif %}">Activity</a>
+        <a href="{% url 'analytics:export' %}" class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_tab == 'export' %}text-white{% endif %}" style="{% if active_tab == 'export' %}background-color: var(--dash-accent);{% else %}color: var(--dash-muted);{% endif %}">Export</a>
+      </nav>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <!-- Top Bar -->
+      <header class="px-4 sm:px-6 py-3 border-b flex flex-wrap items-center justify-between gap-3" style="background-color: var(--dash-surface); border-color: var(--dash-border);">
+        <div class="flex flex-wrap items-center gap-2">
+          {% block date_filter %}
+          {% if range_key %}
+          <form method="get" class="flex flex-wrap items-center gap-1.5">
+            <a href="?range=today" class="dash-btn {% if range_key == 'today' %}dash-btn-primary{% else %}dash-btn-secondary{% endif %}">Today</a>
+            <a href="?range=7d" class="dash-btn {% if range_key == '7d' %}dash-btn-primary{% else %}dash-btn-secondary{% endif %}">7d</a>
+            <a href="?range=30d" class="dash-btn {% if range_key == '30d' %}dash-btn-primary{% else %}dash-btn-secondary{% endif %}">30d</a>
+            <a href="?range=90d" class="dash-btn {% if range_key == '90d' %}dash-btn-primary{% else %}dash-btn-secondary{% endif %}">90d</a>
+            <input type="hidden" name="range" value="custom" />
+            <input type="date" name="start" value="{{ start_str }}" aria-label="Start date" class="dash-input px-2.5 py-1.5" />
+            <input type="date" name="end" value="{{ end_str }}" aria-label="End date" class="dash-input px-2.5 py-1.5" />
+            <button type="submit" class="dash-btn dash-btn-secondary">Apply</button>
+          </form>
+          {% endif %}
+          {% endblock %}
+        </div>
+
+        <div class="flex items-center gap-2 ml-auto">
+          <a href="{% url 'tea:home' %}" class="dash-btn dash-btn-secondary">Public app</a>
+          <button
+            type="button"
+            @click="dark = !dark; localStorage.setItem('spinvote_theme', dark ? 'dark' : 'light')"
+            class="dash-btn dash-btn-secondary"
+            x-text="dark ? 'Light' : 'Dark'"
+          ></button>
+          <form method="post" action="{% url 'analytics:logout' %}">
+            {% csrf_token %}
+            <button type="submit" class="dash-btn dash-btn-secondary">Logout</button>
+          </form>
+        </div>
+      </header>
+
+      <main class="flex-1 p-4 sm:p-6 max-w-6xl w-full">
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+  {% block extra_scripts %}{% endblock %}
+</body>
+</html>

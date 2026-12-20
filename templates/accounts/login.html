@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% load socialaccount %}
+
+{% block title %}Sign in — ChaiRound{% endblock %}
+
+{% block content %}
+<div class="mt-6 sm:mt-10 max-w-md mx-auto">
+  <section class="retro-card p-6 sm:p-8 space-y-5">
+    <div>
+      <h1 class="font-display text-3xl sm:text-4xl" style="color: var(--text-main);">Sign in</h1>
+      <p class="mt-1 text-base" style="color: var(--text-muted);">
+        No passwords needed. Sign in with Google or a 6-digit email code.
+      </p>
+    </div>
+
+    {% if error %}
+    <div class="p-4 rounded-xl border-2 border-[var(--border-color)] text-base font-semibold" style="background-color: var(--tomato); color: #FFF8E7;" role="alert">
+      {{ error }}
+    </div>
+    {% endif %}
+
+    {% if google_enabled %}
+    <a href="{% provider_login_url 'google' %}" class="retro-btn retro-btn-cream w-full">
+      <span>Continue with Google</span>
+    </a>
+    <div class="flex items-center gap-3 text-sm font-semibold" style="color: var(--text-muted);">
+      <span class="flex-1 border-t-2 border-dashed border-[var(--border-color)]"></span>
+      <span>or</span>
+      <span class="flex-1 border-t-2 border-dashed border-[var(--border-color)]"></span>
+    </div>
+    {% endif %}
+
+    <form method="post" class="retro-ticket p-4 space-y-4">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ next }}" />
+      <div>
+        <label for="email" class="block text-base font-semibold mb-2">Work or personal email</label>
+        <input id="email" type="email" name="email" required autofocus placeholder="you@company.com" class="retro-input w-full px-4 py-3" />
+      </div>
+      <button type="submit" class="retro-btn retro-btn-orange w-full">
+        Send 6-digit code
+      </button>
+    </form>
+  </section>
+</div>
+{% endblock %}

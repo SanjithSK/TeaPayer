@@ -1,0 +1,114 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en" class="h-full" x-data="themeManager()" :class="{ 'dark': dark }">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}ChaiRound — Whose round is it?{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'favicon.svg' %}" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&family=Shrikhand&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      const saved = localStorage.getItem('chairound_theme');
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (saved === 'dark' || (!saved && prefersDark)) {
+        document.documentElement.classList.add('dark');
+      }
+    })();
+  </script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config = { darkMode: 'class' };</script>
+  <link rel="stylesheet" href="{% static 'css/retro.css' %}" />
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+  <style>[x-cloak] { display: none !important; }</style>
+  {% block extra_head %}{% endblock %}
+</head>
+<body class="min-h-full antialiased">
+  <div class="retro-bg-overlay" aria-hidden="true"></div>
+
+  <div class="relative z-10 min-h-screen flex flex-col">
+    <header class="w-full max-w-4xl mx-auto px-4 pt-4 pb-2 sm:px-6 flex flex-wrap items-center justify-between gap-3">
+      <a href="{% url 'tea:home' %}" class="inline-flex items-center gap-3 min-h-[44px] rounded-xl px-1">
+        <span
+          class="w-11 h-11 rounded-2xl flex items-center justify-center border-[3px] border-[var(--border-color)] shadow-[3px_3px_0_var(--shadow-color)] shrink-0"
+          style="background-color: var(--mustard);"
+        >
+          <span class="text-2xl leading-none" aria-hidden="true">☕</span>
+        </span>
+        <div>
+          <span class="font-display text-2xl sm:text-3xl leading-none block" style="color: var(--text-main);">
+            ChaiRound
+          </span>
+          <span class="text-sm font-medium block" style="color: var(--text-muted);">
+            Whose round is it?
+          </span>
+        </div>
+      </a>
+
+      <div class="flex flex-wrap items-center gap-2">
+        {% block header_right %}{% endblock %}
+        {% if request.user.is_authenticated %}
+          <a href="{% url 'accounts:profile' %}" class="retro-btn retro-btn-cream px-3.5 py-2">
+            Profile
+          </a>
+          <form method="post" action="{% url 'accounts:logout' %}">
+            {% csrf_token %}
+            <button type="submit" class="retro-btn retro-btn-cream px-3.5 py-2">
+              Logout
+            </button>
+          </form>
+        {% else %}
+          <a href="{% url 'accounts:login' %}" class="retro-btn retro-btn-mustard px-4 py-2">
+            Sign in
+          </a>
+        {% endif %}
+        <button
+          type="button"
+          @click="toggle()"
+          class="retro-btn retro-btn-cream px-3.5 py-2"
+          :aria-label="dark ? 'Switch to light mode' : 'Switch to dark mode'"
+        >
+          <span x-show="!dark" aria-hidden="true">🌙</span>
+          <span x-show="dark" x-cloak aria-hidden="true">☀️</span>
+          <span class="text-base" x-text="dark ? 'Light' : 'Dark'"></span>
+        </button>
+      </div>
+    </header>
+
+    <main class="flex-1 w-full max-w-4xl mx-auto px-4 pb-10 pt-3 sm:px-6">
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="mt-auto">
+      <svg viewBox="0 0 1200 32" preserveAspectRatio="none" class="w-full h-4 block" aria-hidden="true">
+        <path d="M0,16 Q75,0 150,16 T300,16 T450,16 T600,16 T750,16 T900,16 T1050,16 T1200,16 L1200,32 L0,32 Z" fill="var(--surface-card)" stroke="var(--border-color)" stroke-width="3"/>
+      </svg>
+      <div class="py-3 px-4 text-center text-sm font-medium space-y-1" style="background-color: var(--surface-card); color: var(--text-muted);">
+        <div>
+          ChaiRound Tea Stall · Whose round is it? ·
+          <a href="{% url 'privacy' %}" class="underline font-semibold" style="color: var(--text-main);">Privacy</a>
+        </div>
+        <div class="text-sm">
+          Uses a first-party cookie for anonymous usage stats. No raw IPs are stored.
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    function themeManager() {
+      return {
+        dark: document.documentElement.classList.contains('dark'),
+        toggle() {
+          this.dark = !this.dark;
+          localStorage.setItem('chairound_theme', this.dark ? 'dark' : 'light');
+        },
+      };
+    }
+  </script>
+  {% block extra_scripts %}{% endblock %}
+</body>
+</html>

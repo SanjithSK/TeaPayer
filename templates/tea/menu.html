@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+
+{% block title %}Menu &amp; Shops — {{ group.name }} — ChaiRound{% endblock %}
+
+{% block content %}
+<div class="mt-2 space-y-5">
+  {% include "tea/_group_nav.html" with nav="menu" %}
+
+  {% if is_admin and today_poll %}
+  <section class="retro-card p-5 space-y-4">
+    <h2 class="text-xl font-bold">Today's shop &amp; extra charges</h2>
+    <form method="post" class="retro-ticket p-4 space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="set_today_shop" />
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <select name="shop_id" class="retro-input px-3 py-2">
+          {% for shop in shops %}
+          <option value="{{ shop.id }}" {% if today_poll.shop_id == shop.id %}selected{% endif %}>{{ shop.name }}</option>
+          {% endfor %}
+        </select>
+        <select name="extra_charge_type" class="retro-input px-3 py-2">
+          <option value="none" {% if today_poll.extra_charge_type == 'none' %}selected{% endif %}>No extras</option>
+          <option value="flat" {% if today_poll.extra_charge_type == 'flat' %}selected{% endif %}>Flat (Rs.)</option>
+          <option value="percent" {% if today_poll.extra_charge_type == 'percent' %}selected{% endif %}>Percent (%)</option>
+        </select>
+        <input type="number" step="0.01" min="0" name="extra_charge_value" value="{{ today_poll.extra_charge_value }}" class="retro-input px-3 py-2" />
+      </div>
+      <button type="submit" class="retro-btn retro-btn-mustard">Update today's poll</button>
+    </form>
+  </section>
+  {% endif %}
+
+  {% if is_admin %}
+  <section class="retro-card p-5 space-y-3">
+    <h2 class="text-xl font-bold">Add a tea shop</h2>
+    <form method="post" class="flex flex-col sm:flex-row gap-3">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_shop" />
+      <input type="text" name="name" required placeholder="Shop name (e.g. Raju Chai)" class="retro-input flex-1 px-4 py-2.5" />
+      <input type="text" name="note" placeholder="Optional note" class="retro-input flex-1 px-4 py-2.5" />
+      <button type="submit" class="retro-btn retro-btn-orange">Add shop</button>
+    </form>
+  </section>
+  {% endif %}
+
+  {% for shop in shops %}
+  <section class="retro-card p-5 sm:p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="text-2xl font-bold">{{ shop.name }}</h2>
+        {% if shop.note %}<p class="text-sm" style="color: var(--text-muted);">{{ shop.note }}</p>{% endif %}
+      </div>
+      {% if group.default_shop_id == shop.id %}
+        <span class="retro-badge" style="background-color: var(--teal); color: #FFF8E7;">Default shop</span>
+      {% elif is_admin %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="set_default_shop" />
+          <input type="hidden" name="shop_id" value="{{ shop.id }}" />
+          <button type="submit" class="retro-btn retro-btn-cream px-3 py-1.5 text-base">Set as default</button>
+        </form>
+      {% endif %}
+    </div>
+
+    <div class="space-y-2">
+      {% for item in shop.items.all %}
+      <div class="retro-ticket p-3 flex flex-wrap items-center justify-between gap-2">
+        <span class="text-lg font-semibold {% if not item.active %}opacity-50 line-through{% endif %}">
+          {{ item.name }} — Rs.{{ item.price }}
+        </span>
+        {% if is_admin %}
+        <div class="flex flex-wrap items-center gap-2">
+          <form method="post" class="inline-flex items-center gap-1.5">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="update_price" />
+            <input type="hidden" name="item_id" value="{{ item.id }}" />
+            <input type="number" step="0.50" min="0" name="price" value="{{ item.price }}" class="retro-input w-24 px-2 py-1 min-h-[40px]" />
+            <button type="submit" class="retro-btn retro-btn-cream px-3 py-1 min-h-[40px] text-sm">Save</button>
+          </form>
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="toggle_item" />
+            <input type="hidden" name="item_id" value="{{ item.id }}" />
+            <button type="submit" class="retro-btn retro-btn-pink px-3 py-1 min-h-[40px] text-sm">
+              {% if item.active %}Disable{% else %}Enable{% endif %}
+            </button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+      {% empty %}
+      <p class="text-base" style="color: var(--text-muted);">No items in this shop yet.</p>
+      {% endfor %}
+    </div>
+
+    {% if is_admin %}
+    <form method="post" class="flex flex-col sm:flex-row gap-2.5 pt-2">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="add_item" />
+      <input type="hidden" name="shop_id" value="{{ shop.id }}" />
+      <input type="text" name="name" required placeholder="Item (e.g. Masala Chai)" class="retro-input flex-1 px-3 py-2" />
+      <input type="number" step="0.50" min="0" name="price" required placeholder="Price (Rs.)" class="retro-input w-32 px-3 py-2" />
+      <button type="submit" class="retro-btn retro-btn-teal">Add item</button>
+    </form>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

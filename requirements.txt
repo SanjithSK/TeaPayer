@@ -1,0 +1,14 @@
+Django>=5.1,<5.2
+channels[daphne]>=4.2,<5.0
+channels-redis>=4.2,<5.0
+psycopg2-binary>=2.9
+dj-database-url>=2.2
+python-decouple>=3.8
+whitenoise>=6.7
+celery>=5.4
+redis>=5.0
+user-agents>=2.2
+geoip2>=4.8
+django-axes>=7.0,<8.0
+django-allauth[socialaccount]>=65.0
+segno>=1.6

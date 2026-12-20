@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block title %}Your Tea Groups — ChaiRound{% endblock %}
+
+{% block content %}
+<div class="mt-4 space-y-6">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <h1 class="font-display text-3xl sm:text-4xl" style="color: var(--text-main);">Your rounds</h1>
+    <a href="{% url 'tea:create_group' %}" class="retro-btn retro-btn-orange">
+      + Create group
+    </a>
+  </div>
+
+  {% if group_cards %}
+  <div class="grid grid-cols-1 gap-4">
+    {% for card in group_cards %}
+    <section class="retro-card p-5 sm:p-6 space-y-4">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div class="flex flex-wrap items-center gap-2 mb-1">
+            <span class="retro-badge" style="background-color: var(--surface-alt);">{{ card.group.code }}</span>
+            {% if card.poll %}
+              <span class="retro-badge" style="{% if card.poll.status == 'open' %}background-color: var(--teal); color: #FFF8E7;{% else %}background-color: var(--mustard); color: #2B1A10;{% endif %}">
+                Poll {{ card.poll.status }}
+              </span>
+            {% else %}
+              <span class="retro-badge">No poll today</span>
+            {% endif %}
+          </div>
+          <h2 class="text-2xl font-bold">{{ card.group.name }}</h2>
+        </div>
+
+        <a href="{% url 'tea:group_home' code=card.group.code %}" class="retro-btn {% if card.poll and card.poll.status == 'open' and not card.my_vote %}retro-btn-mustard{% else %}retro-btn-teal{% endif %}">
+          {% if card.poll and card.poll.status == 'open' %}Vote now{% else %}Open group{% endif %}
+        </a>
+      </div>
+
+      {% if card.pick %}
+      <div class="retro-ticket p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="text-base font-semibold">Today's payer: <strong>{{ card.pick.member.display_name }}</strong> ({{ card.pick.get_kind_display }})</div>
+          {% if card.my_line %}
+          <div class="text-base mt-1" style="color: var(--text-muted);">
+            {% if card.bill.payer_id == card.membership.id %}
+              Your share: Rs.{{ card.my_line.amount }} (auto-settled)
+            {% else %}
+              You owe {{ card.bill.payer.display_name }} <strong>Rs.{{ card.my_line.amount }}</strong> · {{ card.my_line.payment.get_status_display }}
+            {% endif %}
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="flex flex-wrap gap-2 text-sm font-semibold">
+        <a href="{% url 'tea:group_fairness' code=card.group.code %}" class="underline px-1">Fairness</a> ·
+        <a href="{% url 'tea:group_unpaid' code=card.group.code %}" class="underline px-1">Unpaid bills</a> ·
+        <a href="{% url 'tea:group_history' code=card.group.code %}" class="underline px-1">History</a> ·
+        <a href="{% url 'tea:group_menu' code=card.group.code %}" class="underline px-1">Menu</a> ·
+        <a href="{% url 'tea:group_settings' code=card.group.code %}" class="underline px-1">Settings</a>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+  {% else %}
+  <section class="retro-card p-6 space-y-3">
+    <h2 class="text-xl font-bold">No groups yet</h2>
+    <p class="text-base" style="color: var(--text-muted);">Create your office tea group or join one with an invite code below.</p>
+  </section>
+  {% endif %}
+
+  <section class="retro-card p-5">
+    <form method="post" action="{% url 'tea:join_group' %}" class="flex flex-col sm:flex-row gap-3">
+      {% csrf_token %}
+      <input type="text" name="invite_code" required placeholder="Enter group or invite code..." class="retro-input flex-1 px-4 py-3" />
+      <button type="submit" class="retro-btn retro-btn-mustard">Join group</button>
+    </form>
+  </section>
+</div>
+{% endblock %}
