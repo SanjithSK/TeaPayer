@@ -206,6 +206,9 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [d for d in [BASE_DIR / "static"] if d.exists()]
 WHITENOISE_USE_FINDERS = DEBUG
 
+MEDIA_URL = config("MEDIA_URL", default="/media/")
+MEDIA_ROOT = Path(config("MEDIA_ROOT", default=str(BASE_DIR / "media")))
+
 STORAGES = {
     "staticfiles": {
         "BACKEND": (

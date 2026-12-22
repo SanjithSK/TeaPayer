@@ -35,6 +35,9 @@ class Group(models.Model):
     invite_code = models.CharField(max_length=32, unique=True, default=default_invite_code)
     invite_enabled = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True)
+    image_256 = models.CharField(max_length=255, blank=True, default="")
+    image_96 = models.CharField(max_length=255, blank=True, default="")
+    image_version = models.PositiveIntegerField(default=1)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -53,15 +56,27 @@ class Group(models.Model):
     def active_weekday_set(self) -> set[int]:
         return {int(p.strip()) for p in self.active_weekdays.split(",") if p.strip().isdigit()}
 
+    def get_image_payload(self) -> dict:
+        from core.images import media_url_with_version
+        return {
+            "image_url": media_url_with_version(self.image_96, self.image_version),
+            "image_url_256": media_url_with_version(self.image_256, self.image_version),
+        }
+
 
 class Membership(models.Model):
     class Role(models.TextChoices):
-        ADMIN = "admin", "Group Admin"
+        ADMIN = "admin", "Group admin"
+        OWNER = "owner", "Group admin (legacy)"
         MEMBER = "member", "Member"
 
     group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="memberships")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="tea_memberships")
     role = models.CharField(max_length=16, choices=Role.choices, default=Role.MEMBER)
+
+    @property
+    def is_owner(self) -> bool:
+        return self.role in (self.Role.ADMIN, self.Role.OWNER)
     active = models.BooleanField(default=True)
     joined_at = models.DateTimeField(auto_now_add=True)
     left_at = models.DateTimeField(null=True, blank=True)
@@ -248,7 +263,8 @@ class PollSchedule(models.Model):
     active = models.BooleanField(default=True)
     weekdays = models.CharField(max_length=20, default="0,1,2,3,4")
     open_time = models.TimeField(default=time(15, 15))
-    close_time = models.TimeField(default=time(15, 45))
+    close_time = models.TimeField(default=time(16, 15))
+    auto_close_minutes = models.PositiveSmallIntegerField(default=60)
     reminder_minutes = models.PositiveSmallIntegerField(default=10)
     default_shop = models.ForeignKey(
         Shop, on_delete=models.SET_NULL, null=True, blank=True, related_name="schedules"
@@ -296,10 +312,29 @@ class Poll(models.Model):
         PollSchedule, on_delete=models.SET_NULL, null=True, blank=True, related_name="polls"
     )
     date = models.DateField(db_index=True)
+    class Kind(models.TextChoices):
+        SCHEDULED = "scheduled", "Scheduled"
+        MANUAL = "manual", "Manual"
+
+    kind = models.CharField(max_length=16, choices=Kind.choices, default=Kind.SCHEDULED)
+    title = models.CharField(max_length=80, blank=True, default="")
+    started_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="started_polls"
+    )
+    counts_toward_rotation = models.BooleanField(default=True)
+    manual_shop_ids = models.JSONField(default=list, blank=True)
+    manual_item_ids = models.JSONField(default=list, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="deleted_polls"
+    )
+    delete_reason = models.CharField(max_length=255, blank=True, default="")
+
     shop = models.ForeignKey(Shop, on_delete=models.SET_NULL, null=True, blank=True, related_name="polls")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
     opens_at = models.DateTimeField()
     closes_at = models.DateTimeField()
+    auto_close_at = models.DateTimeField(null=True, blank=True)
     extra_charge_type = models.CharField(
         max_length=16, choices=ExtraChargeType.choices, default=ExtraChargeType.NONE
     )
@@ -312,11 +347,13 @@ class Poll(models.Model):
         ordering = ["-date", "-opens_at", "-created_at"]
 
     def __str__(self) -> str:
-        label = self.schedule.name if self.schedule else self.group.name
+        label = self.title or (self.schedule.name if self.schedule else self.group.name)
         return f"{label}, {self.date:%d %b}"
 
     @property
     def display_title(self) -> str:
+        if self.title:
+            return f"{self.title}, {self.date:%d %b}"
         label = self.schedule.name if self.schedule else "Daily tea"
         return f"{label}, {self.date:%d %b}"
 
@@ -428,8 +465,9 @@ class BillLine(models.Model):
 class Payment(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
-        MARKED_PAID = "marked_paid", "Marked paid by member"
-        CONFIRMED = "confirmed", "Confirmed by payer"
+        REQUESTED = "requested", "Says paid"
+        MARKED_PAID = "marked_paid", "Says paid"
+        CONFIRMED = "confirmed", "Paid"
 
     bill_line = models.OneToOneField(BillLine, on_delete=models.CASCADE, related_name="payment")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
@@ -438,7 +476,24 @@ class Payment(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="marked_payments"
     )
     marked_at = models.DateTimeField(null=True, blank=True)
+    requested_at = models.DateTimeField(null=True, blank=True)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="confirmed_payments"
+    )
+    payer_note = models.CharField(max_length=255, blank=True, default="")
     last_reminded_on = models.DateField(null=True, blank=True)
+
+
+class BillLineEvent(models.Model):
+    bill_line = models.ForeignKey(BillLine, on_delete=models.CASCADE, related_name="events")
+    event_type = models.CharField(max_length=32)  # requested, cancelled, confirmed, marked_paid, not_received, undone, adjusted
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    note = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
 
 
 class BillAdjustment(models.Model):

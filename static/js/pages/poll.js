@@ -78,6 +78,11 @@ document.addEventListener('alpine:init', () => {
       setupDismissed: localStorage.getItem(`chai_setup_done_${code}`) === '1',
       introDismissed: localStorage.getItem(`chai_intro_done_${code}`) === '1',
       spinner: null,
+      startOpen: false,
+      startForm: { name: 'Tea now', duration: '60', notify: true, countsTowardRotation: true, shopIds: [] },
+      deleteOpen: false,
+      deleteForm: { reason: '', notify: false, confirmText: '' },
+      deletedPolls: [],
       _closeWs: null,
       init() {
         this._closeWs = connectGroupWs(this.code, {
@@ -297,6 +302,88 @@ document.addEventListener('alpine:init', () => {
             member_id: this.repickMemberId || null,
             reason: this.repickReason,
           });
+        }
+      },
+      openStartModal() {
+        const defaults = (this.state.available_shops || []).filter((s) => s.is_included).map((s) => s.id);
+        this.startForm = { name: 'Tea now', duration: '60', notify: true, countsTowardRotation: true, shopIds: defaults };
+        this.startOpen = true;
+      },
+      async submitStartPoll() {
+        try {
+          const res = await apiFetch(`/api/v1/groups/${this.code}/polls/start-now/`, {
+            method: 'POST',
+            idempotencyKey: `startnow-${this.code}-${Date.now()}`,
+            body: JSON.stringify({
+              name: this.startForm.name || 'Tea now',
+              duration: this.startForm.duration,
+              shops: this.startForm.shopIds,
+              notify: this.startForm.notify,
+              counts_toward_rotation: this.startForm.countsTowardRotation,
+            }),
+          });
+          this.startOpen = false;
+          pushToast('Poll started!', 'success');
+          window.location.href = `/groups/${this.code}/?poll=${res.poll_id}`;
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : 'Could not start poll', 'error');
+        }
+      },
+      get deleteWarningText() {
+        const imp = this.state.delete_impact;
+        if (!imp) return 'Delete this poll?';
+        if (imp.recorded_payments > 0) {
+          return `${imp.recorded_payments} payment(s) totalling Rs.${imp.recorded_total} are recorded. Deleting removes this bill from everyone's dues.`;
+        }
+        if (imp.has_bill) {
+          return `This removes the bill and the payer pick for ${imp.payer_name}. Their turn goes back to the rotation.`;
+        }
+        if (imp.vote_count > 0) {
+          return `Delete this poll? ${imp.vote_count} people have voted. Their votes will be removed.`;
+        }
+        return 'Delete this poll?';
+      },
+      openDeleteModal() {
+        const imp = this.state.delete_impact;
+        this.deleteForm = { reason: '', notify: Boolean(imp?.has_bill), confirmText: '' };
+        this.deleteOpen = true;
+      },
+      async submitDeletePoll() {
+        try {
+          await apiFetch(`/api/v1/polls/${this.poll.id}/`, {
+            method: 'DELETE',
+            idempotencyKey: `delpoll-${this.poll.id}-${Date.now()}`,
+            body: JSON.stringify({
+              reason: this.deleteForm.reason,
+              notify: this.deleteForm.notify,
+              confirm_text: this.deleteForm.confirmText,
+            }),
+          });
+          this.deleteOpen = false;
+          pushToast('The owner deleted this poll', 'info');
+          window.location.href = `/groups/${this.code}/`;
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : 'Could not delete poll', 'error');
+        }
+      },
+      async loadDeletedPolls() {
+        try {
+          const res = await apiFetch(`/api/v1/groups/${this.code}/deleted-polls/`);
+          this.deletedPolls = res.deleted_polls || [];
+        } catch {
+          // ignore
+        }
+      },
+      async restorePoll(pollId) {
+        try {
+          await apiFetch(`/api/v1/polls/${pollId}/restore/`, {
+            method: 'POST',
+            idempotencyKey: `restpoll-${pollId}-${Date.now()}`,
+          });
+          pushToast('Poll restored!', 'success');
+          window.location.href = `/groups/${this.code}/?poll=${pollId}`;
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : 'Could not restore poll', 'error');
         }
       },
       async payAction(url) {

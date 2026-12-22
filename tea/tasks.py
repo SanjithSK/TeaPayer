@@ -5,7 +5,11 @@ from django.utils import timezone
 
 from core.email_service import queue_email
 from .models import Poll, PollSchedule
-from .poll_service import close_poll_and_finalize, create_poll_for_schedule, notify_poll_opened
+from .poll_service import (
+    close_poll_and_finalize,
+    create_poll_for_schedule,
+    notify_poll_opened,
+)
 
 
 @shared_task(name="tea.tasks.sweep_daily_polls")
@@ -31,7 +35,10 @@ def sweep_daily_polls() -> dict[str, int]:
                 opened += 1
                 notify_poll_opened(poll)
 
-    overdue_polls = Poll.objects.filter(status=Poll.Status.OPEN, closes_at__lte=now)
+    from django.db.models import Q
+    overdue_polls = Poll.objects.filter(
+        deleted_at__isnull=True, status=Poll.Status.OPEN
+    ).filter(Q(auto_close_at__lte=now) | Q(closes_at__lte=now))
     for poll in overdue_polls:
         close_poll_and_finalize(poll)
         closed += 1
@@ -44,6 +51,7 @@ def send_closing_reminders() -> int:
     """Send closing reminder emails per schedule's reminder_minutes to members who haven't voted."""
     now = timezone.now()
     polls = Poll.objects.filter(
+        deleted_at__isnull=True,
         status=Poll.Status.OPEN,
         reminder_sent=False,
         closes_at__gt=now,
@@ -76,3 +84,13 @@ def send_closing_reminders() -> int:
         poll.save(update_fields=["reminder_sent"])
 
     return sent
+
+
+@shared_task(name="tea.tasks.purge_deleted_polls")
+def purge_deleted_polls() -> int:
+    """Permanently purge soft-deleted polls older than 30 days."""
+    cutoff = timezone.now() - timedelta(days=30)
+    qs = Poll.objects.filter(deleted_at__isnull=False, deleted_at__lt=cutoff)
+    count = qs.count()
+    qs.delete()
+    return count

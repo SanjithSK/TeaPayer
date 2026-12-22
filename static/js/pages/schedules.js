@@ -11,15 +11,24 @@ document.addEventListener('alpine:init', () => {
       shops: init.shops || [],
       name: '',
       openTime: '15:15',
-      closeTime: '15:45',
+      autoCloseMinutes: 60,
       shopId: '',
       formError: '',
       busy: false,
       fmt12: (t) => formatTime12h(t),
-      applyPreset(n, o, c) {
+      get computedClose12() {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(this.openTime || '');
+        if (!m) return '';
+        const mins = Math.max(15, Math.min(240, Number(this.autoCloseMinutes || 60)));
+        const total = Number(m[1]) * 60 + Number(m[2]) + mins;
+        const hh = Math.floor(total / 60) % 24;
+        const mm = String(total % 60).padStart(2, '0');
+        return formatTime12h(`${String(hh).padStart(2, '0')}:${mm}`);
+      },
+      applyPreset(n, o, dur) {
         this.name = n;
         this.openTime = o;
-        this.closeTime = c;
+        this.autoCloseMinutes = dur;
         this.formError = '';
       },
       async act(body) {
@@ -38,15 +47,16 @@ document.addEventListener('alpine:init', () => {
         }
       },
       async createSchedule() {
-        if (this.closeTime <= this.openTime) {
-          this.formError = 'Close time must be after open time.';
+        const dur = Number(this.autoCloseMinutes);
+        if (!Number.isFinite(dur) || dur < 15 || dur > 240) {
+          this.formError = 'Close automatically after must be between 15 and 240 minutes.';
           return;
         }
         await this.act({
           action: 'create',
           name: this.name || 'Tea time',
           open_time: this.openTime,
-          close_time: this.closeTime,
+          auto_close_minutes: dur,
           default_shop_id: this.shopId || null,
         });
         this.name = '';

@@ -4,7 +4,17 @@
 {% block content %}
 {% include "tea/_group_nav.html" with active_tab="more" %}
 <section class="retro-card stack">
-  <h1 class="font-display text-3xl" style="margin:0">More</h1>
+  <h1 class="text-2xl font-bold" style="margin:0">More</h1>
+  <a href="/groups/{{ group.code }}/info/" class="retro-ticket row-between" style="min-height:56px">
+    <div class="row">
+      <svg width="20" height="20"><use href="#icon-user"/></svg>
+      <div>
+        <div class="font-bold text-lg">Group info</div>
+        <div class="text-sm muted">Members and who the group admin is</div>
+      </div>
+    </div>
+    <span class="font-bold">Open →</span>
+  </a>
   <a href="/groups/{{ group.code }}/poll-times/" class="retro-ticket row-between" style="min-height:56px">
     <div class="row">
       <svg width="20" height="20"><use href="#icon-clock"/></svg>

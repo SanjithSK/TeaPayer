@@ -6,29 +6,54 @@
 {% include "tea/_group_nav.html" with active_tab="more" %}
 {{ initial_state|json_script:"page-state" }}
 
-<section class="retro-card stack" x-data="settingsPage">
-  <h1 class="font-display text-3xl" style="margin:0">Group settings</h1>
-  <div class="retro-ticket row-between">
-    <div class="row">
-      <span>Invite code: <strong x-text="inviteCode"></strong></span>
-      <button type="button" class="underline text-sm font-bold" style="background:transparent;border:0;color:inherit;cursor:pointer" @click="copyInvite()" x-text="copied ? 'Copied!' : 'Copy'"></button>
-    </div>
-    <button type="button" class="retro-btn retro-btn-mustard retro-btn-sm" @click="act({ action: 'regen_invite' })">New code</button>
-  </div>
+<div class="stack" x-data="settingsPage">
+  <section class="retro-card stack">
+    <h1 class="text-2xl font-bold" style="margin:0">Group settings</h1>
 
-  <div class="stack-sm">
-    <template x-for="m in members" :key="m.id">
-      <div class="retro-ticket row-between">
-        <span class="font-bold" x-text="m.name + ' (' + m.role + ')'"></span>
-        <button type="button" x-show="!m.is_me" class="retro-btn retro-btn-danger retro-btn-sm" @click="removeMember(m)">Remove</button>
+    <!-- Group image -->
+    <div class="row" style="gap:16px">
+      <img x-show="groupImage" :src="groupImage" alt="Group image" class="avatar-img" width="64" height="64" />
+      <span x-show="!groupImage" class="avatar-initial" style="width:64px;height:64px;background:var(--surface-alt);color:var(--chai)">
+        <svg width="26" height="26"><use href="#icon-coffee"/></svg>
+      </span>
+      <div class="row" x-show="isOwner">
+        <button type="button" class="retro-btn retro-btn-sm" @click="$refs.grpImgInput.click()">Change group photo</button>
+        <button type="button" x-show="groupImage" class="retro-btn-link text-sm" @click="removeGroupImage()">Remove</button>
+        <input type="file" x-ref="grpImgInput" accept="image/jpeg,image/png,image/webp" style="display:none" @change="uploadGroupImage($event)" />
       </div>
-    </template>
-  </div>
+    </div>
 
-  <div>
-    <button type="button" class="retro-btn retro-btn-sm" style="background:var(--dusty-pink);color:#2B1A10" @click="leaveGroup()">Leave group</button>
-  </div>
-</section>
+    <div class="retro-ticket row-between" x-show="isOwner">
+      <div class="row">
+        <span>Invite code: <strong x-text="inviteCode"></strong></span>
+        <button type="button" class="retro-btn-link text-sm" @click="copyInvite()" x-text="copied ? 'Copied!' : 'Copy'"></button>
+      </div>
+      <button type="button" class="retro-btn retro-btn-sm" @click="act({ action: 'regen_invite' })">New code</button>
+    </div>
+
+    <div>
+      <template x-for="m in members" :key="m.id">
+        <div class="list-row">
+          <div class="row">
+            <img x-show="m.avatar_url" :src="m.avatar_url" :alt="m.name" class="avatar-img" width="36" height="36" />
+            <span x-show="!m.avatar_url" class="avatar-initial" style="width:36px;height:36px" :style="{ backgroundColor: m.avatar_bg, color: m.avatar_fg }" x-text="m.initials"></span>
+            <span class="font-bold" x-text="m.name"></span>
+            <span class="pill chip-admin" x-show="m.is_owner">Group admin</span>
+          </div>
+          <div class="row" x-show="isOwner && !m.is_me">
+            <button type="button" class="retro-btn retro-btn-sm" @click="transferOwnership(m)">Make group admin</button>
+            <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="removeMember(m)">Remove</button>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <div class="row" style="padding-top:8px">
+      <button type="button" class="retro-btn retro-btn-sm" x-show="!isOwner" @click="leaveGroup()">Leave group</button>
+      <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" x-show="isOwner" @click="deleteGroup()">Delete group</button>
+    </div>
+  </section>
+</div>
 {% endblock %}
 
 {% block page_scripts %}

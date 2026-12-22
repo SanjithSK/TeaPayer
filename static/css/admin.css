@@ -1,4 +1,18 @@
 @font-face {
+  font-family: 'DM Sans';
+  src: url('/static/fonts/dm-sans.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Shrikhand';
+  src: url('/static/fonts/shrikhand.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
   font-family: 'Inter';
   src: url('/static/fonts/inter.woff2') format('woff2');
   font-weight: 400 700;
@@ -6,23 +20,25 @@
 }
 
 :root {
-  --dash-bg: #F8FAFC;
+  --dash-bg: #F8F5F0;
   --dash-surface: #FFFFFF;
-  --dash-border: #E2E8F0;
-  --dash-text: #0F172A;
-  --dash-muted: #475569;
-  --dash-accent: #4F46E5;
-  --dash-green: #16A34A;
-  --dash-red: #DC2626;
+  --dash-border: #E8E0D4;
+  --dash-text: #2B1A10;
+  --dash-muted: #6B5444;
+  --dash-accent: #7A4A2B;
+  --dash-green: #2F7D5B;
+  --dash-red: #C0392B;
 }
 
 html.dark {
-  --dash-bg: #0B1220;
-  --dash-surface: #111827;
-  --dash-border: #1F2937;
-  --dash-text: #E5E7EB;
-  --dash-muted: #9CA3AF;
-  --dash-accent: #6366F1;
+  --dash-bg: #16100C;
+  --dash-surface: #211711;
+  --dash-border: #36281F;
+  --dash-text: #FFF4E3;
+  --dash-muted: #C8B49E;
+  --dash-accent: #C48A62;
+  --dash-green: #4BA67D;
+  --dash-red: #E0665A;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -55,6 +71,16 @@ a { color: inherit; text-decoration: none; }
   gap: 0.25rem;
 }
 
+.dash-brand {
+  font-family: 'Shrikhand', Georgia, serif;
+  font-size: 1.25rem;
+  color: var(--dash-accent);
+  padding: 0.35rem 0.75rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .dash-nav-link {
   display: flex;
   align-items: center;
@@ -67,9 +93,13 @@ a { color: inherit; text-decoration: none; }
 }
 
 .dash-nav-link:hover, .dash-nav-link.active {
-  background-color: rgba(79, 70, 229, 0.1);
+  background-color: rgba(122, 74, 43, 0.1);
   color: var(--dash-accent);
   font-weight: 600;
+}
+
+html.dark .dash-nav-link:hover, html.dark .dash-nav-link.active {
+  background-color: rgba(196, 138, 98, 0.14);
 }
 
 .dash-main {
@@ -100,8 +130,9 @@ a { color: inherit; text-decoration: none; }
 .dash-card {
   background-color: var(--dash-surface);
   border: 1px solid var(--dash-border);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 1rem;
+  box-shadow: 0 1px 2px rgba(43, 26, 16, 0.04);
 }
 
 .dash-kpi-grid {
@@ -116,7 +147,7 @@ a { color: inherit; text-decoration: none; }
   justify-content: center;
   gap: 0.4rem;
   padding: 0.45rem 0.85rem;
-  border-radius: 6px;
+  border-radius: 8px;
   border: 1px solid var(--dash-border);
   background-color: var(--dash-surface);
   color: var(--dash-text);
@@ -132,6 +163,10 @@ a { color: inherit; text-decoration: none; }
   color: #FFFFFF;
 }
 
+html.dark .dash-btn-primary {
+  color: #16100C;
+}
+
 .dash-btn-danger {
   background-color: var(--dash-red);
   border-color: var(--dash-red);
@@ -140,7 +175,7 @@ a { color: inherit; text-decoration: none; }
 
 .dash-input {
   border: 1px solid var(--dash-border);
-  border-radius: 6px;
+  border-radius: 8px;
   background-color: var(--dash-surface);
   color: var(--dash-text);
   padding: 0.45rem 0.65rem;

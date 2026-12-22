@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.http import Http404
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission, IsAuthenticated as DRFIsAuthenticated
 from tea.models import Group, Membership
 
@@ -53,12 +54,18 @@ class IsGroupMember(BasePermission):
         return True
 
 
-class IsGroupAdmin(IsGroupMember):
+class IsGroupOwner(IsGroupMember):
     def has_permission(self, request, view):
         if not super().has_permission(request, view):
             return False
         membership = getattr(request, "tea_membership", None)
-        return bool(membership and membership.role == Membership.Role.ADMIN)
+        if not membership or not membership.is_owner:
+            raise PermissionDenied("Only the group admin can do this")
+        return True
+
+
+class IsGroupAdmin(IsGroupOwner):
+    pass
 
 
 class IsDayPayerOrGroupAdmin(IsGroupMember):
@@ -66,7 +73,7 @@ class IsDayPayerOrGroupAdmin(IsGroupMember):
         membership = getattr(request, "tea_membership", None)
         if not membership:
             return False
-        if membership.role == Membership.Role.ADMIN:
+        if membership.is_owner:
             return True
         bill = getattr(obj, "bill", None) or getattr(getattr(obj, "bill_line", None), "bill", None)
         return bool(bill and bill.payer_id == membership.id)

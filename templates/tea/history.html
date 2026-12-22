@@ -8,21 +8,26 @@
 
 <section class="retro-card stack-sm" x-data="historyPage">
   <div class="row-between">
-    <h1 class="font-display text-3xl" style="margin:0">History</h1>
-    <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="exportCsv()">Export CSV</button>
+    <h1 class="text-2xl font-bold" style="margin:0" x-text="isOwner ? 'Group history' : 'My history'"></h1>
+    <button type="button" x-show="isOwner" class="retro-btn retro-btn-teal retro-btn-sm" @click="exportCsv()">Export CSV</button>
   </div>
   <template x-if="bills.length === 0">
-    <div class="retro-ticket text-center stack-sm">
+    <div class="empty-state">
       <div class="font-bold">No past bills yet</div>
-      <p class="text-sm muted" style="margin:0">Completed polls and bills will appear here.</p>
+      <p class="text-sm muted" style="margin:0">Completed polls and splits will appear here.</p>
     </div>
   </template>
-  <template x-for="(b, idx) in bills" :key="idx">
-    <div class="retro-ticket row-between">
-      <span><strong x-text="b.title"></strong> — <span x-text="b.payer"></span> paid</span>
-      <strong>Rs.<span x-text="b.total"></span></strong>
-    </div>
-  </template>
+  <div>
+    <template x-for="b in bills" :key="b.id">
+      <a :href="'/bills/' + b.id + '/split/'" class="list-row">
+        <div>
+          <div class="font-bold" x-text="b.title"></div>
+          <div class="text-sm muted" x-text="b.date + ' · ' + b.payer + ' paid'"></div>
+        </div>
+        <strong x-text="'Rs.' + b.total + ' →'"></strong>
+      </a>
+    </template>
+  </div>
 </section>
 {% endblock %}
 

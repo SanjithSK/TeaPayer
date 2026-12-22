@@ -10,10 +10,13 @@
 
 {% block content %}
 {{ initial_state|json_script:"page-state" }}
-<section class="retro-card stack" style="max-width:460px;margin:2rem auto" x-data="loginPage">
-  <div>
-    <h1 class="font-display text-3xl" style="margin:0">Sign in</h1>
-    <p class="muted" style="margin:0.35rem 0 0">No passwords needed. Use Google or a 6-digit email code.</p>
+<section class="retro-card hero-accent stack" style="max-width:440px;margin:2rem auto;padding:28px 24px" x-data="loginPage">
+  <div class="text-center stack-sm">
+    <div style="width:52px;height:52px;margin:0 auto;border-radius:14px;background:var(--surface-alt);color:var(--chai);display:flex;align-items:center;justify-content:center">
+      <svg width="28" height="28"><use href="#icon-coffee"/></svg>
+    </div>
+    <h1 class="font-display text-3xl" style="margin:0;color:var(--chai)">Tea time, sorted.</h1>
+    <p class="muted text-sm" style="margin:0">No passwords needed. Sign in with Google or a 6-digit email code.</p>
   </div>
 
   {% if google_client_id %}

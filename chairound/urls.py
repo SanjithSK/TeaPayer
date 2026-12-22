@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
@@ -21,6 +22,7 @@ urlpatterns = [
     path("profile/", page_views.profile_page, name="profile"),
     path("privacy/", page_views.privacy_page, name="privacy"),
     path("polls/<int:poll_id>/", page_views.poll_by_id_page, name="poll_by_id"),
+    path("bills/<int:bill_id>/split/", page_views.split_page, name="bill_split"),
     # Group routes (with /g/<code>/ aliases for existing links & emails)
     path("groups/<str:code>/", page_views.group_today_page, name="group_today"),
     path("groups/<str:code>/menu/", page_views.group_menu_page, name="group_menu"),
@@ -32,6 +34,7 @@ urlpatterns = [
     path("groups/<str:code>/unpaid/", page_views.group_dues_page, name="group_unpaid"),
     path("groups/<str:code>/history/", page_views.group_history_page, name="group_history"),
     path("groups/<str:code>/settings/", page_views.group_settings_page, name="group_settings"),
+    path("groups/<str:code>/info/", page_views.group_info_page, name="group_info"),
     path("groups/<str:code>/more/", page_views.group_more_page, name="group_more"),
     path("g/<str:code>/", page_views.group_today_page),
     path("g/<str:code>/menu/", page_views.group_menu_page),
@@ -43,8 +46,12 @@ urlpatterns = [
     path("g/<str:code>/unpaid/", page_views.group_dues_page),
     path("g/<str:code>/history/", page_views.group_history_page),
     path("g/<str:code>/settings/", page_views.group_settings_page),
+    path("g/<str:code>/info/", page_views.group_info_page),
     path("g/<str:code>/more/", page_views.group_more_page),
     # Superadmin panel (404 for non-superusers)
     path(f"{dashboard_prefix}/", page_views.superadmin_page, {"section": "overview"}, name="sa_overview"),
     path(f"{dashboard_prefix}/<str:section>/", page_views.superadmin_page, name="sa_section"),
 ]
+
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

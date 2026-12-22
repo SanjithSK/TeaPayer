@@ -6,21 +6,84 @@
 {% include "tea/_group_nav.html" with active_tab="dues" %}
 {{ initial_state|json_script:"page-state" }}
 
-<section class="retro-card stack-sm" x-data="duesPage">
-  <h1 class="font-display text-3xl" style="margin:0">Dues</h1>
-  <template x-if="ledger.length === 0">
-    <div class="retro-ticket text-center stack-sm">
-      <div class="font-bold">All settled!</div>
+<div class="stack" x-data="duesPage">
+  <!-- Summary cards -->
+  <section class="retro-card grid-3 text-center">
+    <div>
+      <div class="text-sm muted">You owe</div>
+      <div class="text-xl font-bold" style="color:var(--red)" x-text="'Rs.' + data.you_owe_total"></div>
+    </div>
+    <div>
+      <div class="text-sm muted">People owe you</div>
+      <div class="text-xl font-bold" style="color:var(--green)" x-text="'Rs.' + data.owed_to_you_total"></div>
+    </div>
+    <div>
+      <div class="text-sm muted">Net</div>
+      <div class="text-xl font-bold" x-text="(Number(data.net_amount) >= 0 ? '+' : '') + 'Rs.' + data.net_amount"></div>
+    </div>
+  </section>
+
+  <!-- Empty state -->
+  <template x-if="(data.you_owe || []).length === 0 && (data.owed_to_you || []).length === 0">
+    <section class="retro-card empty-state">
+      <svg width="52" height="52" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="14" y="24" width="30" height="24" rx="8" fill="#FBF1DD" stroke="#2F7D5B" stroke-width="2.5"/>
+        <path d="M44 29h4a6 6 0 0 1 0 12h-4" stroke="#2F7D5B" stroke-width="2.5" stroke-linecap="round"/>
+        <path d="M23 36l4 4 8-8" stroke="#2F7D5B" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div class="font-bold text-lg">You're all settled up</div>
       <p class="text-sm muted" style="margin:0">Nobody owes anything right now.</p>
-    </div>
+    </section>
   </template>
-  <template x-for="(l, idx) in ledger" :key="idx">
-    <div class="retro-ticket row-between">
-      <span><strong x-text="l.debtor"></strong> owes <strong x-text="l.creditor"></strong></span>
-      <strong>Rs.<span x-text="l.amount"></span> (<span x-text="l.count"></span>)</strong>
+
+  <!-- You owe -->
+  <section class="retro-card stack-sm" x-show="(data.you_owe || []).length > 0" x-cloak>
+    <h2 class="text-lg font-bold" style="margin:0">You owe</h2>
+    <div>
+      <template x-for="row in data.you_owe" :key="row.line_id">
+        <div class="list-row">
+          <a :href="'/bills/' + row.bill_id + '/split/'" class="row" style="flex:1">
+            <img x-show="row.avatar_url" :src="row.avatar_url" :alt="row.payer_name" class="avatar-img" width="40" height="40" />
+            <span x-show="!row.avatar_url" class="avatar-initial" style="width:40px;height:40px" :style="{ backgroundColor: row.avatar_bg, color: row.avatar_fg }" x-text="row.initials"></span>
+            <div>
+              <div class="font-bold" x-text="row.payer_name + ' · Rs.' + row.amount"></div>
+              <div class="text-sm muted" x-text="row.title + ' · ' + row.date"></div>
+            </div>
+          </a>
+          <div class="row">
+            <a x-show="row.upi_url && row.status === 'pending'" :href="row.upi_url" class="retro-btn retro-btn-primary retro-btn-sm">Pay with UPI</a>
+            <button type="button" x-show="row.status === 'pending'" class="retro-btn retro-btn-sm" @click="requestPaid(row.line_id)">I've paid</button>
+            <span x-show="row.status === 'requested'" class="pill chip-requested">Says paid</span>
+          </div>
+        </div>
+      </template>
     </div>
-  </template>
-</section>
+  </section>
+
+  <!-- Owed to you -->
+  <section class="retro-card stack-sm" x-show="(data.owed_to_you || []).length > 0" x-cloak>
+    <h2 class="text-lg font-bold" style="margin:0">Owed to you</h2>
+    <div>
+      <template x-for="row in data.owed_to_you" :key="row.line_id">
+        <div class="list-row">
+          <a :href="'/bills/' + row.bill_id + '/split/'" class="row" style="flex:1">
+            <img x-show="row.avatar_url" :src="row.avatar_url" :alt="row.debtor_name" class="avatar-img" width="40" height="40" />
+            <span x-show="!row.avatar_url" class="avatar-initial" style="width:40px;height:40px" :style="{ backgroundColor: row.avatar_bg, color: row.avatar_fg }" x-text="row.initials"></span>
+            <div>
+              <div class="font-bold" x-text="row.debtor_name + ' · Rs.' + row.amount"></div>
+              <div class="text-sm muted" x-text="row.title + ' · ' + row.date"></div>
+            </div>
+          </a>
+          <div class="row">
+            <span x-show="row.status === 'requested'" class="pill chip-requested">Says paid</span>
+            <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="markPaid(row.line_id)">Mark paid</button>
+            <button type="button" class="retro-btn retro-btn-sm" @click="remindBill(row.bill_id)">Remind</button>
+          </div>
+        </div>
+      </template>
+    </div>
+  </section>
+</div>
 {% endblock %}
 
 {% block page_scripts %}

@@ -9,7 +9,7 @@
 <div class="stack" x-data="schedulesPage">
   <section class="retro-card stack-sm">
     <div class="row-between">
-      <h1 class="font-display text-3xl" style="margin:0">Poll times</h1>
+      <h1 class="text-2xl font-bold" style="margin:0">Poll times</h1>
       <select aria-label="Turn order scope" class="retro-input" style="width:auto" :value="rotationScope" @change="act({ action: 'rotation_scope', rotation_scope: $event.target.value })">
         <option value="shared">One shared turn order</option>
         <option value="per_schedule">Separate turn order per poll</option>
@@ -40,8 +40,8 @@
   <section class="retro-card stack-sm">
     <div class="text-sm font-bold">Quick presets</div>
     <div class="row">
-      <button type="button" class="retro-btn retro-btn-mustard retro-btn-sm" @click="applyPreset('Morning tea', '09:30', '10:00')">Morning tea (9:30 AM – 10:00 AM)</button>
-      <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="applyPreset('4pm tea', '15:15', '15:45')">4pm tea (3:15 PM – 3:45 PM)</button>
+      <button type="button" class="retro-btn retro-btn-mustard retro-btn-sm" @click="applyPreset('Morning tea', '09:30', 60)">Morning tea (9:30 AM · 60 min)</button>
+      <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="applyPreset('4pm tea', '15:15', 60)">4pm tea (3:15 PM · 60 min)</button>
     </div>
     <form @submit.prevent="createSchedule()" class="grid-2">
       <input x-model="name" placeholder="Name (e.g. Morning tea)" aria-label="Poll name" class="retro-input" />
@@ -54,9 +54,10 @@
         <input id="s-open" type="time" x-model="openTime" class="retro-input" />
       </div>
       <div>
-        <label for="s-close" class="text-xs font-bold">Closes at</label>
-        <input id="s-close" type="time" x-model="closeTime" class="retro-input" />
+        <label for="s-dur" class="text-xs font-bold">Close automatically after (minutes)</label>
+        <input id="s-dur" type="number" min="15" max="240" x-model.number="autoCloseMinutes" class="retro-input" />
       </div>
+      <div class="text-sm muted" style="grid-column:1 / -1" x-text="'Opens ' + fmt12(openTime) + ', closes ' + computedClose12"></div>
       <p x-show="formError" x-text="formError" role="alert" style="grid-column:1 / -1;color:var(--tomato);font-weight:700;margin:0"></p>
       <button type="submit" :disabled="busy" class="retro-btn retro-btn-primary" style="grid-column:1 / -1">Add poll time</button>
     </form>

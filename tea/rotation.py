@@ -118,14 +118,27 @@ def pick_payer_for_poll(
         if not candidates:
             return None
 
+        now = timezone.now()
+
+        # If this manual poll does NOT count toward turn order, pick fairly without touching cycles/catch-up/flags
+        if not poll.counts_toward_rotation:
+            chosen = manual_member if manual_member is not None else secrets.choice(candidates)
+            kind = PayerPick.Kind.MANUAL if manual_member is not None else PayerPick.Kind.REGULAR
+            return PayerPick.objects.create(
+                poll=poll,
+                member=chosen,
+                kind=kind,
+                spinner_data=_build_spinner_data(candidates, chosen),
+                overridden_by=actor if manual_member is not None else None,
+                reason=reason or "Does not count toward turn order",
+            )
+
         cycle = get_or_create_active_cycle(poll.group, schedule=poll.schedule)
 
         # Mark everyone who ordered today as attended in the current cycle
         CycleMember.objects.filter(
             cycle=cycle, member_id__in=[v.member_id for v in order_votes]
         ).update(attended=True)
-
-        now = timezone.now()
 
         if manual_member is not None:
             chosen = manual_member
@@ -254,3 +267,62 @@ def repick_payer(poll: Poll, mode: str = "mark_absent", actor=None, reason: str 
         if new_pick:
             generate_bill_for_poll(poll)
         return new_pick
+
+
+def rebuild_rotation(group: Group) -> None:
+    """
+    Pure replay of all non-deleted, closed polls that count toward turn order.
+    Resets RotationCycle, CycleMember, and member rotation flags/catch-up counters
+    inside a single atomic transaction with select_for_update on the group.
+    """
+    with transaction.atomic():
+        group = Group.objects.select_for_update().get(pk=group.pk)
+        group.cycles.all().delete()
+        group.memberships.update(
+            catchup_turns=0,
+            catchup_since=None,
+            priority_flag=False,
+            priority_flag_at=None,
+            last_paid_at=None,
+        )
+
+        polls = list(
+            Poll.objects.filter(
+                group=group,
+                deleted_at__isnull=True,
+                status=Poll.Status.CLOSED,
+                counts_toward_rotation=True,
+            )
+            .select_related("schedule", "payer_pick__member")
+            .prefetch_related("votes")
+            .order_by("date", "opens_at", "id")
+        )
+
+        for poll in polls:
+            pick = getattr(poll, "payer_pick", None)
+            if not pick:
+                continue
+            order_member_ids = [v.member_id for v in poll.votes.all() if not v.is_skip and v.item_id]
+            if not order_member_ids:
+                continue
+            cycle = get_or_create_active_cycle(group, schedule=poll.schedule)
+            CycleMember.objects.filter(cycle=cycle, member_id__in=order_member_ids).update(attended=True)
+
+            chosen = Membership.objects.get(pk=pick.member_id)
+            if pick.kind == PayerPick.Kind.CATCHUP:
+                if chosen.catchup_turns > 0:
+                    chosen.catchup_turns -= 1
+                    if chosen.catchup_turns == 0:
+                        chosen.catchup_since = None
+                    chosen.save(update_fields=["catchup_turns", "catchup_since"])
+            elif pick.kind == PayerPick.Kind.PRIORITY:
+                chosen.priority_flag = False
+                chosen.priority_flag_at = None
+                chosen.save(update_fields=["priority_flag", "priority_flag_at"])
+                CycleMember.objects.filter(cycle=cycle, member=chosen, paid_poll__isnull=True).update(paid_poll=poll)
+            elif pick.kind in (PayerPick.Kind.REGULAR, PayerPick.Kind.MANUAL):
+                CycleMember.objects.filter(cycle=cycle, member=chosen, paid_poll__isnull=True).update(paid_poll=poll)
+
+            chosen.last_paid_at = pick.created_at
+            chosen.save(update_fields=["last_paid_at"])
+            _maybe_close_cycle(cycle)

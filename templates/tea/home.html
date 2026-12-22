@@ -18,7 +18,7 @@
         <section class="retro-card stack" x-data="{ get st() { return cardState(card); } }">
           <div>
             <div class="text-sm font-bold muted" x-text="card.group.name"></div>
-            <h1 class="font-display text-2xl" style="margin:0.15rem 0 0" x-text="card.title"></h1>
+            <h1 class="text-2xl font-bold" style="margin:2px 0 0" x-text="card.title"></h1>
           </div>
           <div class="retro-ticket stack-sm">
             <div class="text-lg font-bold" x-text="st.headline"></div>
@@ -33,14 +33,17 @@
   </template>
 
   <template x-if="pollCards.length === 0">
-    <section class="retro-card text-center stack">
-      <div style="width:48px;height:48px;margin:0 auto;border-radius:14px;border:2px solid var(--border-color);background:var(--surface-alt);display:flex;align-items:center;justify-content:center">
-        <svg width="24" height="24"><use href="#icon-coffee"/></svg>
-      </div>
+    <section class="retro-card empty-state">
+      <svg width="56" height="56" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="14" y="24" width="30" height="24" rx="8" fill="#FBF1DD" stroke="#7A4A2B" stroke-width="2.5"/>
+        <path d="M44 29h4a6 6 0 0 1 0 12h-4" stroke="#7A4A2B" stroke-width="2.5" stroke-linecap="round"/>
+        <path d="M22 18c0-3 3-3 3-6M30 18c0-3 3-3 3-6" stroke="#E2672B" stroke-width="2.2" stroke-linecap="round"/>
+        <line x1="10" y1="52" x2="48" y2="52" stroke="#EADFCB" stroke-width="3" stroke-linecap="round"/>
+      </svg>
       <h1 class="text-xl font-bold" style="margin:0">No poll today</h1>
-      <p class="muted" style="margin:0">No poll is open right now (weekend, holiday, or outside poll times).</p>
+      <p class="muted text-sm" style="margin:0">No poll is open right now (weekend, holiday, or outside poll times).</p>
       <div x-show="groups.length > 0">
-        <a :href="'/groups/' + groups[0]?.code + '/'" class="retro-btn retro-btn-teal" x-text="'Open ' + (groups[0]?.name || 'group')"></a>
+        <a :href="'/groups/' + groups[0]?.code + '/'" class="retro-btn retro-btn-primary" x-text="'Open ' + (groups[0]?.name || 'group')"></a>
       </div>
     </section>
   </template>
@@ -59,14 +62,14 @@
     </form>
 
     <template x-if="groups.length > 0">
-      <div class="stack-sm">
+      <div>
         <template x-for="g in groups" :key="g.code">
-          <div class="retro-ticket row-between">
+          <div class="list-row">
             <div>
-              <a :href="'/groups/' + g.code + '/'" class="text-lg font-bold underline" x-text="g.name"></a>
-              <div class="row text-sm muted" style="gap:0.5rem;margin-top:0.2rem">
+              <a :href="'/groups/' + g.code + '/'" class="text-lg font-bold" style="color:var(--chai)" x-text="g.name"></a>
+              <div class="row text-sm muted" style="gap:0.5rem;margin-top:2px">
                 <span>Invite code: <strong x-text="g.code"></strong></span>
-                <button type="button" @click="copyCode(g.code)" class="underline font-bold" style="background:transparent;border:0;color:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:4px">
+                <button type="button" @click="copyCode(g.code)" class="underline font-bold" style="background:transparent;border:0;color:var(--chai);cursor:pointer;display:inline-flex;align-items:center;gap:4px;min-height:32px">
                   <svg width="14" height="14"><use :href="copiedCode === g.code ? '#icon-check' : '#icon-copy'"/></svg>
                   <span x-text="copiedCode === g.code ? 'Copied!' : 'Copy'"></span>
                 </button>

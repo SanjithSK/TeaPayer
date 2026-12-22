@@ -69,8 +69,12 @@
       {% endif %}
 
       <div class="menu-dropdown-wrap" @click.outside="menuOpen = false">
-        <button type="button" class="avatar-btn" aria-label="Account menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
-          {{ request.user.email|default:request.user.username|slice:":1"|upper }}
+        <button type="button" class="avatar-btn" aria-label="Account menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen" style="padding:0;overflow:hidden">
+          {% if request.user.profile.get_avatar_payload.avatar_url %}
+            <img src="{{ request.user.profile.get_avatar_payload.avatar_url }}" alt="{{ request.user.profile.name }}" class="avatar-img" width="44" height="44" style="width:100%;height:100%;border:0" />
+          {% else %}
+            {{ request.user.profile.display_name|default:request.user.email|default:request.user.username|slice:":1"|upper }}
+          {% endif %}
         </button>
 
         <div class="retro-card menu-dropdown" x-show="menuOpen" x-cloak>

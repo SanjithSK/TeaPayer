@@ -64,7 +64,9 @@ def get_effective_items_for_poll(poll: Poll) -> list[dict[str, Any]]:
     filtered by `poll.shop` (if pinned) or all included shops for the group,
     plus `poll.schedule.allowed_items` if set, with group price overrides applied.
     """
-    if poll.shop_id:
+    if poll.manual_shop_ids:
+        shop_ids = [int(sid) for sid in poll.manual_shop_ids]
+    elif poll.shop_id:
         if GroupHiddenShop.objects.filter(group=poll.group, shop_id=poll.shop_id).exists():
             return []
         shop_ids = [poll.shop_id]
@@ -85,7 +87,9 @@ def get_effective_items_for_poll(poll: Poll) -> list[dict[str, Any]]:
     if hidden_item_ids:
         qs = qs.exclude(id__in=hidden_item_ids)
 
-    if poll.schedule_id and poll.schedule.allowed_items.exists():
+    if poll.manual_item_ids:
+        qs = qs.filter(id__in=[int(iid) for iid in poll.manual_item_ids])
+    elif poll.schedule_id and poll.schedule.allowed_items.exists():
         allowed_ids = list(poll.schedule.allowed_items.values_list("id", flat=True))
         qs = qs.filter(id__in=allowed_ids)
 
@@ -129,15 +133,16 @@ def create_poll_for_schedule(schedule: PollSchedule, target_date=None) -> tuple[
 
     existing = Poll.objects.filter(schedule=schedule, date=target_date).first()
     if existing:
+        if existing.deleted_at is not None:
+            return None, False
         return existing, False
 
     if not should_create_poll_for_schedule(schedule, target_date):
         return None, False
 
     opens_at = timezone.make_aware(datetime.combine(target_date, schedule.open_time), tz)
-    closes_at = timezone.make_aware(datetime.combine(target_date, schedule.close_time), tz)
-    if closes_at <= opens_at:
-        closes_at = opens_at + timedelta(minutes=30)
+    dur_mins = max(15, min(240, int(schedule.auto_close_minutes or 60)))
+    closes_at = opens_at + timedelta(minutes=dur_mins)
 
     shop = schedule.default_shop or schedule.group.default_shop
 
@@ -151,6 +156,7 @@ def create_poll_for_schedule(schedule: PollSchedule, target_date=None) -> tuple[
                 "status": Poll.Status.OPEN,
                 "opens_at": opens_at,
                 "closes_at": closes_at,
+                "auto_close_at": closes_at,
             },
         )
     return poll, created
@@ -261,6 +267,8 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
                 choice_label = ", ".join(f"{it.name} × {q}" for it, q in order_items) if order_items else "Not today"
         else:
             choice_label = "Pending"
+        prof = getattr(m.user, "profile", None)
+        av = prof.get_avatar_payload() if prof else {}
         member_rows.append(
             {
                 "id": m.id,
@@ -268,6 +276,8 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
                 "has_voted": v is not None,
                 "is_skip": bool(v and v.is_skip),
                 "choice": choice_label,
+                "is_admin": m.is_owner,
+                **av,
             }
         )
 
@@ -299,15 +309,28 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
         else:
             shop_label = f"{len(inc_names)} shops"
 
+    started_by_name = ""
+    if poll.started_by_id:
+        sp = getattr(poll.started_by, "profile", None)
+        started_by_name = (sp.display_name if sp and sp.display_name else poll.started_by.get_full_name() or poll.started_by.email)
+
+    all_voted = len(members) > 0 and voted_count >= len(members)
+    eff_close = poll.auto_close_at or poll.closes_at
+
     return {
         "poll": {
             "id": poll.id,
+            "kind": poll.kind,
             "title": poll.display_title,
+            "started_by_name": started_by_name,
+            "counts_toward_rotation": poll.counts_toward_rotation,
             "date": poll.date.isoformat(),
             "status": poll.status,
             "shop_name": shop_label,
             "opens_at": poll.opens_at.isoformat(),
-            "closes_at": poll.closes_at.isoformat(),
+            "closes_at": eff_close.isoformat(),
+            "auto_close_at": eff_close.isoformat(),
+            "all_voted": all_voted,
         },
         "items": items,
         "members": member_rows,
@@ -334,7 +357,8 @@ def compute_group_ledger(group: Group) -> list[dict[str, Any]]:
     unpaid_payments = (
         Payment.objects.filter(
             bill_line__bill__group=group,
-            status__in=[Payment.Status.PENDING, Payment.Status.MARKED_PAID],
+            bill_line__bill__poll__deleted_at__isnull=True,
+            status__in=[Payment.Status.PENDING, Payment.Status.REQUESTED, Payment.Status.MARKED_PAID],
         )
         .select_related(
             "bill_line__member__user__profile",

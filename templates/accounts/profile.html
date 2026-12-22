@@ -5,7 +5,21 @@
 {% block content %}
 {{ initial_state|json_script:"page-state" }}
 <section class="retro-card stack" x-data="profilePage">
-  <h1 class="font-display text-3xl" style="margin:0">Your profile</h1>
+  <div class="row-between">
+    <h1 class="text-2xl font-bold" style="margin:0">Your profile</h1>
+  </div>
+
+  <!-- Avatar section -->
+  <div class="row" style="gap:16px">
+    <img x-show="avatarUrl" :src="avatarUrl" alt="Your photo" class="avatar-img" width="72" height="72" />
+    <span x-show="!avatarUrl" class="avatar-initial" style="width:72px;height:72px;font-size:1.75rem" :style="{ backgroundColor: avatarBg, color: avatarFg }" x-text="initials"></span>
+    <div class="row">
+      <button type="button" class="retro-btn retro-btn-sm" @click="$refs.fileInput.click()">Change photo</button>
+      <button type="button" x-show="avatarUrl" class="retro-btn-link text-sm" @click="removePhoto()">Remove photo</button>
+      <input type="file" x-ref="fileInput" accept="image/jpeg,image/png,image/webp" style="display:none" @change="onFilePicked($event)" />
+    </div>
+  </div>
+
   <form @submit.prevent="save()" class="stack">
     <div class="stack-sm">
       <label for="prof-name" class="font-bold text-sm">Display name</label>
@@ -22,12 +36,28 @@
       <label class="row"><input type="checkbox" x-model="email_payer_picked" /> You are picked as today's payer</label>
       <label class="row"><input type="checkbox" x-model="email_bill_reminder" /> Unpaid dues reminders</label>
     </div>
-    <p x-show="error" x-text="error" role="alert" style="color:var(--tomato);font-weight:700;margin:0"></p>
+    <p x-show="error" x-text="error" role="alert" style="color:var(--red);font-weight:600;margin:0"></p>
     <div class="row-between">
       <button type="submit" :disabled="busy" class="retro-btn retro-btn-primary">Save profile</button>
       <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="deleteAccount()">Delete my account</button>
     </div>
   </form>
+
+  <!-- Circular crop & zoom modal -->
+  <div class="modal-backdrop" x-show="cropOpen" x-cloak role="dialog" aria-modal="true" aria-label="Crop profile photo">
+    <div class="retro-card modal-panel stack text-center">
+      <h2 class="text-lg font-bold" style="margin:0">Adjust your photo</h2>
+      <canvas id="avatar-crop-canvas" width="240" height="240" style="margin:0 auto;border-radius:9999px;border:2px solid var(--chai)"></canvas>
+      <div class="stack-sm">
+        <label for="zoom-slider" class="text-sm muted">Zoom</label>
+        <input id="zoom-slider" type="range" min="1" max="3" step="0.05" x-model="zoom" @input="drawCrop()" />
+      </div>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="retro-btn retro-btn-sm" @click="cropOpen = false">Cancel</button>
+        <button type="button" class="retro-btn retro-btn-primary retro-btn-sm" :disabled="busy" @click="uploadCropped()">Save photo</button>
+      </div>
+    </div>
+  </div>
 </section>
 {% endblock %}
 

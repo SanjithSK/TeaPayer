@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Group info · {{ group.name }} · ChaiRound{% endblock %}
+
+{% block content %}
+{% include "tea/_group_nav.html" with active_tab="more" %}
+{{ initial_state|json_script:"page-state" }}
+
+<div class="stack" x-data="groupInfoPage">
+  <!-- Top Group Header -->
+  <section class="retro-card text-center stack-sm" style="align-items:center">
+    <img x-show="info.image_url_256 || info.image_url" :src="info.image_url_256 || info.image_url" :alt="info.name" class="avatar-img" width="80" height="80" />
+    <span x-show="!(info.image_url_256 || info.image_url)" class="avatar-initial" style="width:80px;height:80px;background:var(--surface-alt);color:var(--chai)">
+      <svg width="34" height="34"><use href="#icon-coffee"/></svg>
+    </span>
+    <h1 class="text-2xl font-bold" style="margin:0" x-text="info.name"></h1>
+    <div class="text-sm muted" x-text="info.members_count + ' member' + (info.members_count === 1 ? '' : 's')"></div>
+    <div class="text-xs muted" x-show="info.created_by" x-text="'Created by ' + (info.created_by?.name || '') + ', ' + fmtDate(info.created_at)"></div>
+  </section>
+
+  <!-- Members List (WhatsApp style) -->
+  <section class="retro-card stack-sm">
+    <div class="row-between">
+      <h2 class="text-lg font-bold" style="margin:0" x-text="info.members_count + ' members'"></h2>
+    </div>
+
+    <input x-show="info.members_count > 10" x-model="search" placeholder="Search members..." aria-label="Search members" class="retro-input" />
+
+    <div>
+      <template x-for="m in filteredMembers" :key="m.id">
+        <button type="button" class="list-row" style="width:100%;background:transparent;border-left:0;border-right:0;border-top:0;cursor:pointer;text-align:left;color:inherit;font-family:inherit" @click="selectedMember = m">
+          <div class="row">
+            <img x-show="m.avatar_url" :src="m.avatar_url" :alt="m.name" class="avatar-img" width="42" height="42" />
+            <span x-show="!m.avatar_url" class="avatar-initial" style="width:42px;height:42px" :style="{ backgroundColor: m.avatar_bg, color: m.avatar_fg }" x-text="m.initials"></span>
+            <span class="font-bold">
+              <span x-text="m.name"></span>
+              <span x-show="m.is_me" class="muted text-sm" style="font-weight:500"> (You)</span>
+            </span>
+          </div>
+          <span class="pill chip-admin" x-show="m.role === 'admin'">Group admin</span>
+        </button>
+      </template>
+    </div>
+  </section>
+
+  <!-- Member sheet modal (NO emails or UPI IDs shown) -->
+  <div class="modal-backdrop" x-show="selectedMember" x-cloak role="dialog" aria-modal="true" @click.self="selectedMember = null">
+    <div class="retro-card modal-panel text-center stack" x-show="selectedMember">
+      <img x-show="selectedMember?.avatar_url_256 || selectedMember?.avatar_url" :src="selectedMember?.avatar_url_256 || selectedMember?.avatar_url" :alt="selectedMember?.name" class="avatar-img" width="84" height="84" style="margin:0 auto" />
+      <span x-show="!(selectedMember?.avatar_url_256 || selectedMember?.avatar_url)" class="avatar-initial" style="width:84px;height:84px;font-size:2rem;margin:0 auto" :style="{ backgroundColor: selectedMember?.avatar_bg, color: selectedMember?.avatar_fg }" x-text="selectedMember?.initials"></span>
+      <div>
+        <h3 class="text-xl font-bold" style="margin:0" x-text="selectedMember?.name"></h3>
+        <span class="pill chip-admin" x-show="selectedMember?.role === 'admin'" style="margin-top:6px">Group admin</span>
+      </div>
+      <div class="stack-sm" x-show="info.is_admin && selectedMember && !selectedMember.is_me">
+        <button type="button" class="retro-btn" @click="makeAdmin(selectedMember)">Make group admin</button>
+        <button type="button" class="retro-btn retro-btn-danger" @click="removeMember(selectedMember)">Remove from group</button>
+      </div>
+      <button type="button" class="retro-btn retro-btn-sm" @click="selectedMember = null">Close</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/group_info.js' %}"></script>
+{% endblock %}

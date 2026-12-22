@@ -47,6 +47,12 @@ docker compose up --build
 ```
 Services: `chairound-web` (Daphne), `chairound-worker` (Celery), `chairound-beat` (Celery Beat), `chairound-postgres`, `chairound-redis`, and `chairound-nginx`.
 
+## Roles, Split & Media
+- **Roles**: Each group has one **Group admin** (creator, can transfer the role or delete the group) and **Members**. Only the group admin can manage shops, products, prices, poll times, invites, and members. Members can vote, view menus/turns/group info read-only, open splits they took part in, and request `"I've paid"`.
+- **Ad hoc & Delete polls**: Owners can **Start a poll now** (up to 5/day, midnight cap, optional shop subset, optional `"Counts toward turn order"`) or **Open now** on an upcoming scheduled poll. **Delete poll** soft-deletes (keeping data 30 days in **Deleted polls** with **Restore**), requires typing `DELETE` when payments exist, blocks scheduler recreation, and replays `rebuild_rotation(group)`.
+- **Split view**: Every closed poll bill opens at `/bills/<id>/split/` with avatars, total amount, progress bar, `"Pay with UPI"` / `"I've paid"`, payer `"Confirm"` / `"Not received"` / direct `"Mark paid"` / 15-min `"Undo"`, `"Mark all paid"`, reminders, and activity timeline — updated live via WebSockets.
+- **Media & Avatars**: Configured via `MEDIA_URL` (default `/media/`) and `MEDIA_ROOT` (default `./media/`). Uploads are validated with Pillow (JPEG/PNG/WebP, max 5 MB, EXIF stripped, resized to `256x256` & `96x96` WebP under random UUID filenames).
+
 ## Running Tests
 ```bash
 pytest

@@ -5,7 +5,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET
 
-from api import superadmin_views, tea_views
+from api import split_views, superadmin_views, tea_views
 from tea.models import Group, Membership, Poll
 
 ADMIN_NAV = [
@@ -45,6 +45,14 @@ def _require_group_member(request, code: str) -> Group:
     return group
 
 
+def _require_group_owner(request, code: str) -> Group:
+    group = _require_group_member(request, code)
+    m = Membership.objects.filter(group=group, user=request.user, active=True).first()
+    if not m or not m.is_owner:
+        raise Http404
+    return group
+
+
 @require_GET
 def login_page(request):
     if request.user.is_authenticated:
@@ -68,17 +76,19 @@ def privacy_page(request):
 def profile_page(request):
     if not request.user.is_authenticated:
         return _login_redirect(request)
-    prof = getattr(request.user, "profile", None)
+    from accounts.services import get_or_create_profile
+    prof = get_or_create_profile(request.user)
     ctx = {
         "user_groups": _user_groups(request.user),
         "dashboard_prefix": getattr(settings, "DASHBOARD_URL_PREFIX", "dashboard").strip("/"),
         "initial_state": {
-            "display_name": (prof.display_name if prof else "") or request.user.first_name or request.user.username,
-            "upi_id": prof.upi_id if prof else "",
-            "email_poll_opened": prof.email_poll_opened if prof else True,
-            "email_poll_reminder": prof.email_poll_reminder if prof else True,
-            "email_payer_picked": prof.email_payer_picked if prof else True,
-            "email_bill_reminder": prof.email_bill_reminder if prof else True,
+            "display_name": prof.display_name or request.user.first_name or request.user.username,
+            "upi_id": prof.upi_id,
+            **prof.get_avatar_payload(),
+            "email_poll_opened": prof.email_poll_opened,
+            "email_poll_reminder": prof.email_poll_reminder,
+            "email_payer_picked": prof.email_payer_picked,
+            "email_bill_reminder": prof.email_bill_reminder,
         },
     }
     return render(request, "accounts/profile.html", ctx)
@@ -155,7 +165,7 @@ def group_menu_page(request, code: str):
 def group_schedules_page(request, code: str):
     if not request.user.is_authenticated:
         return _login_redirect(request)
-    group = _require_group_member(request, code)
+    group = _require_group_owner(request, code)
     res = tea_views.schedules_api(request, code=code)
     data = dict(res.data)
     data["code"] = group.code
@@ -164,6 +174,7 @@ def group_schedules_page(request, code: str):
         "tea/schedules.html",
         {
             "group": group,
+            "is_owner": True,
             "user_groups": _user_groups(request.user),
             "dashboard_prefix": getattr(settings, "DASHBOARD_URL_PREFIX", "dashboard").strip("/"),
             "initial_state": data,
@@ -194,10 +205,32 @@ def group_dues_page(request, code: str):
     if not request.user.is_authenticated:
         return _login_redirect(request)
     group = _require_group_member(request, code)
-    res = tea_views.unpaid_api(request, code=code)
+    res = split_views.group_dues_v2_api(request, code=code)
+    data = dict(res.data)
+    data["code"] = group.code
     return render(
         request,
         "tea/unpaid.html",
+        {
+            "group": group,
+            "user_groups": _user_groups(request.user),
+            "dashboard_prefix": getattr(settings, "DASHBOARD_URL_PREFIX", "dashboard").strip("/"),
+            "initial_state": data,
+        },
+    )
+
+
+@require_GET
+def split_page(request, bill_id: int):
+    if not request.user.is_authenticated:
+        return _login_redirect(request)
+    res = split_views.bill_split_api(request, bill_id=bill_id)
+    if res.status_code == 404:
+        raise Http404
+    group = Group.objects.filter(code=res.data["bill"]["group_code"]).first()
+    return render(
+        request,
+        "tea/split.html",
         {
             "group": group,
             "user_groups": _user_groups(request.user),
@@ -231,11 +264,30 @@ def group_history_page(request, code: str):
 def group_settings_page(request, code: str):
     if not request.user.is_authenticated:
         return _login_redirect(request)
-    group = _require_group_member(request, code)
+    group = _require_group_owner(request, code)
     res = tea_views.group_settings_api(request, code=code)
     return render(
         request,
         "tea/settings.html",
+        {
+            "group": group,
+            "is_owner": True,
+            "user_groups": _user_groups(request.user),
+            "dashboard_prefix": getattr(settings, "DASHBOARD_URL_PREFIX", "dashboard").strip("/"),
+            "initial_state": res.data,
+        },
+    )
+
+
+@require_GET
+def group_info_page(request, code: str):
+    if not request.user.is_authenticated:
+        return _login_redirect(request)
+    group = _require_group_member(request, code)
+    res = tea_views.group_info_api(request, code=code)
+    return render(
+        request,
+        "tea/group_info.html",
         {
             "group": group,
             "user_groups": _user_groups(request.user),

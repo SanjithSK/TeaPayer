@@ -97,11 +97,11 @@ def test_schedule_time_validation_and_today_setup_progress():
 
     bad = c.post(
         f"/api/v1/groups/{g.code}/schedules/",
-        {"action": "create", "name": "Bad", "open_time": "16:00", "close_time": "15:00"},
+        {"action": "create", "name": "Bad", "open_time": "16:00", "auto_close_minutes": 5},
         format="json",
     )
     assert bad.status_code == 400
-    assert "close_time" in bad.json()["fields"]
+    assert "auto_close_minutes" in bad.json()["fields"]
 
     today_res = c.get(f"/api/v1/groups/{g.code}/today/")
     assert today_res.status_code == 200

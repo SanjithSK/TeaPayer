@@ -7,7 +7,7 @@ export function connectGroupWs(code, { onMessage, onStatus, onReconnect } = {}) 
   function connect() {
     if (closedByUser) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${window.location.host}/ws/group/${code}/`);
+    ws = new WebSocket(`${proto}//${window.location.host}/ws/groups/${code}/`);
 
     ws.onopen = () => {
       retryMs = 1000;

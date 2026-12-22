@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Split · {{ group.name }} · ChaiRound{% endblock %}
+
+{% block content %}
+{{ initial_state|json_script:"page-state" }}
+
+<div class="stack" x-data="splitPage">
+  <!-- Header -->
+  <div class="row-between">
+    <div class="row">
+      <a :href="'/groups/' + bill.group_code + '/dues/'" class="retro-btn retro-btn-sm" aria-label="Back to Dues">←</a>
+      <div>
+        <h1 class="text-xl font-bold" style="margin:0" x-text="bill.title"></h1>
+        <div class="text-sm muted" x-text="bill.date + ' · ' + bill.group_name"></div>
+      </div>
+    </div>
+    <div class="avatar-stack">
+      <template x-for="ln in lines.slice(0, 4)" :key="ln.id">
+        <span>
+          <img x-show="ln.avatar_url" :src="ln.avatar_url" :alt="ln.member_name" class="avatar-img" width="32" height="32" />
+          <span x-show="!ln.avatar_url" class="avatar-initial" style="width:32px;height:32px;font-size:12px" :style="{ backgroundColor: ln.avatar_bg, color: ln.avatar_fg }" x-text="ln.initials"></span>
+        </span>
+      </template>
+      <span x-show="lines.length > 4" class="avatar-initial" style="width:32px;height:32px;font-size:11px" x-text="'+' + (lines.length - 4)"></span>
+    </div>
+  </div>
+
+  <!-- Summary Card -->
+  <section class="retro-card stack-sm" :class="bill.all_settled && 'hero-accent'">
+    <div class="row-between">
+      <div>
+        <div class="split-total" x-text="'Rs.' + bill.total_amount"></div>
+        <div class="row text-sm muted" style="margin-top:6px">
+          <span>Paid by</span>
+          <img x-show="bill.avatar_url" :src="bill.avatar_url" :alt="bill.payer_name" class="avatar-img" width="24" height="24" />
+          <span x-show="!bill.avatar_url" class="avatar-initial" style="width:24px;height:24px;font-size:11px" :style="{ backgroundColor: bill.avatar_bg, color: bill.avatar_fg }" x-text="bill.initials"></span>
+          <strong style="color:var(--text-main)" x-text="bill.payer_name"></strong>
+        </div>
+      </div>
+      <span class="pill" :class="bill.all_settled ? 'chip-open' : 'chip-pending'" x-text="bill.all_settled ? '✓ All settled' : (bill.settled_count + ' of ' + bill.total_count + ' settled')"></span>
+    </div>
+    <div class="progress-track"><div class="progress-fill" :style="{ width: progressPct + '%' }"></div></div>
+  </section>
+
+  <!-- Highlighted card if viewer owes -->
+  <section class="retro-card stack-sm" x-show="myLine && !isPayer && myLine.status !== 'confirmed'" x-cloak style="border-color:var(--chai);border-width:2px">
+    <template x-if="myLine?.status === 'pending'">
+      <div class="stack-sm">
+        <h2 class="text-xl font-bold" style="margin:0" x-text="'You owe ' + bill.payer_name + ' Rs.' + myLine.amount"></h2>
+        <div class="text-sm muted" x-text="myLine.item_name + ' × ' + myLine.quantity"></div>
+        <p x-show="myLine.payer_note" class="text-sm font-bold" style="color:var(--red);margin:0" x-text="myLine.payer_note"></p>
+        <div class="row">
+          <a x-show="upiUrl" :href="upiUrl" class="retro-btn retro-btn-primary">Pay with UPI</a>
+          <button type="button" class="retro-btn" :class="!upiUrl && 'retro-btn-primary'" @click="lineAction(myLine.id, 'request-paid', { method: 'UPI' })">I've paid</button>
+        </div>
+        <div x-show="upiQr" x-html="upiQr" style="display:inline-block;background:#fff;padding:8px;border-radius:12px;border:1px solid var(--border-color);width:fit-content"></div>
+      </div>
+    </template>
+    <template x-if="myLine?.status === 'requested'">
+      <div class="stack-sm">
+        <h2 class="text-lg font-bold" style="margin:0" x-text="'Waiting for ' + bill.payer_name + ' to confirm'"></h2>
+        <div class="text-sm muted" x-text="'You said you paid Rs.' + myLine.amount"></div>
+        <div><button type="button" class="retro-btn-link" @click="lineAction(myLine.id, 'cancel-request')">Cancel request</button></div>
+      </div>
+    </template>
+  </section>
+
+  <!-- Payer Needs Your Confirmation section -->
+  <section class="retro-card stack-sm" x-show="(isPayer || isOwner) && requestedLines.length > 0" x-cloak>
+    <h2 class="text-lg font-bold" style="margin:0">Needs your confirmation</h2>
+    <template x-for="ln in requestedLines" :key="ln.id">
+      <div class="list-row">
+        <div class="row">
+          <img x-show="ln.avatar_url" :src="ln.avatar_url" :alt="ln.member_name" class="avatar-img" width="40" height="40" />
+          <span x-show="!ln.avatar_url" class="avatar-initial" style="width:40px;height:40px" :style="{ backgroundColor: ln.avatar_bg, color: ln.avatar_fg }" x-text="ln.initials"></span>
+          <div>
+            <div class="font-bold" x-text="ln.member_name + ' · Rs.' + ln.amount"></div>
+            <div class="text-sm muted" x-text="ln.item_name + ' · Says paid'"></div>
+          </div>
+        </div>
+        <div class="row">
+          <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="lineAction(ln.id, 'confirm')">Confirm</button>
+          <button type="button" class="retro-btn retro-btn-sm" @click="lineAction(ln.id, 'not-received')">Not received</button>
+        </div>
+      </div>
+    </template>
+  </section>
+
+  <!-- Participant List -->
+  <section class="retro-card stack-sm">
+    <div class="row-between">
+      <h2 class="text-lg font-bold" style="margin:0">Participants</h2>
+      <div class="row" x-show="(isPayer || isOwner) && !bill.all_settled">
+        <button type="button" class="retro-btn retro-btn-sm" @click="remind()">Remind pending</button>
+        <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="markAllPaid()">Mark all paid</button>
+      </div>
+    </div>
+
+    <div>
+      <template x-for="ln in lines" :key="ln.id">
+        <div class="list-row">
+          <div class="row">
+            <img x-show="ln.avatar_url" :src="ln.avatar_url" :alt="ln.member_name" class="avatar-img" width="42" height="42" />
+            <span x-show="!ln.avatar_url" class="avatar-initial" style="width:42px;height:42px" :style="{ backgroundColor: ln.avatar_bg, color: ln.avatar_fg }" x-text="ln.initials"></span>
+            <div>
+              <div class="font-bold">
+                <span x-text="ln.member_name"></span>
+                <span x-show="ln.is_you" class="pill" style="margin-left:4px">You</span>
+              </div>
+              <div class="text-sm muted" x-text="ln.item_name + (ln.quantity > 1 ? ' × ' + ln.quantity : '')"></div>
+            </div>
+          </div>
+
+          <div class="row" style="gap:10px">
+            <strong x-text="'Rs.' + ln.amount"></strong>
+            <span class="pill"
+                  :class="ln.is_payer || ln.status === 'confirmed' ? 'chip-open' : (ln.status === 'requested' ? 'chip-requested' : 'chip-pending')"
+                  x-text="ln.is_payer ? 'Paying' : (ln.status === 'confirmed' ? '✓ Paid' : (ln.status === 'requested' ? 'Says paid' : 'Pending'))"></span>
+            <button type="button" x-show="(isPayer || isOwner) && !ln.is_payer && ln.status === 'pending'"
+                    class="retro-btn retro-btn-sm" @click="lineAction(ln.id, 'mark-paid', { method: 'Cash' })">Mark paid</button>
+            <button type="button" x-show="ln.can_undo" class="retro-btn-link text-sm" @click="lineAction(ln.id, 'undo')">Undo</button>
+          </div>
+        </div>
+      </template>
+    </div>
+  </section>
+
+  <!-- Activity Timeline (collapsed by default) -->
+  <section class="retro-card">
+    <details>
+      <summary class="font-bold" style="cursor:pointer;min-height:36px;display:flex;align-items:center">Activity timeline</summary>
+      <div style="margin-top:8px">
+        <template x-if="events.length === 0"><p class="text-sm muted" style="margin:0">No activity yet.</p></template>
+        <template x-for="ev in events" :key="ev.id">
+          <div class="list-row text-sm">
+            <span x-text="ev.actor_name + ' · ' + ev.event_type.replace('_', ' ') + ' (' + ev.member_name + ')'"></span>
+            <span class="muted" x-text="fmt12(ev.created_at)"></span>
+          </div>
+        </template>
+      </div>
+    </details>
+  </section>
+</div>
+{% endblock %}
+
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/split.js' %}"></script>
+{% endblock %}

@@ -16,4 +16,5 @@ django-axes>=7.0,<8.0
 django-allauth[socialaccount]>=65.0
 google-auth>=2.35
 segno>=1.6
+Pillow>=10.4
 pytest-django>=4.9

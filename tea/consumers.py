@@ -46,6 +46,12 @@ class GroupPollConsumer(AsyncWebsocketConsumer):
             )
         )
 
+    async def split_event(self, event):
+        await self.send(text_data=json.dumps(event))
+
+    async def poll_update(self, event):
+        await self.send(text_data=json.dumps(event))
+
     @database_sync_to_async
     def _check_membership(self, user_id: int) -> bool:
         return Membership.objects.filter(

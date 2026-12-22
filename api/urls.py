@@ -1,5 +1,5 @@
 from django.urls import path
-from . import auth_views, superadmin_views, tea_views
+from . import auth_views, poll_mgmt_views, split_views, superadmin_views, tea_views
 
 urlpatterns = [
     # Auth
@@ -10,12 +10,31 @@ urlpatterns = [
     path("auth/email-code/verify/", auth_views.email_code_verify_view, name="api_otp_verify"),
     path("auth/logout/", auth_views.logout_view, name="api_logout"),
     path("auth/profile/", auth_views.profile_api_view, name="api_profile"),
+    path("me/avatar/", split_views.me_avatar_api, name="api_me_avatar"),
+    # Split & Bill line actions (Google Pay Split style)
+    path("bills/<int:bill_id>/split/", split_views.bill_split_api, name="api_bill_split"),
+    path("bills/<int:bill_id>/mark-all-paid/", split_views.bill_mark_all_paid_api, name="api_bill_mark_all_paid"),
+    path("bills/<int:bill_id>/remind/", split_views.bill_remind_api, name="api_bill_remind"),
+    path("bill-lines/<int:line_id>/request-paid/", split_views.bill_line_request_paid_api, name="api_line_request_paid"),
+    path("bill-lines/<int:line_id>/cancel-request/", split_views.bill_line_cancel_request_api, name="api_line_cancel_request"),
+    path("bill-lines/<int:line_id>/confirm/", split_views.bill_line_confirm_api, name="api_line_confirm"),
+    path("bill-lines/<int:line_id>/mark-paid/", split_views.bill_line_mark_paid_api, name="api_line_mark_paid"),
+    path("bill-lines/<int:line_id>/not-received/", split_views.bill_line_not_received_api, name="api_line_not_received"),
+    path("bill-lines/<int:line_id>/undo/", split_views.bill_line_undo_api, name="api_line_undo"),
+    # Group image & v2 Dues
+    path("groups/<str:code>/image/", split_views.group_image_api, name="api_group_image"),
+    path("groups/<str:code>/dues/", split_views.group_dues_v2_api, name="api_group_dues_v2"),
     # Home & Groups
     path("home/", tea_views.home_api_view, name="api_home"),
     path("groups/", tea_views.groups_list_create_api, name="api_groups"),
     path("groups/join/", tea_views.join_group_api, name="api_join_group"),
     path("groups/<str:code>/today/", tea_views.group_today_api, name="api_group_today"),
     path("groups/<str:code>/polls/open/", tea_views.poll_open_api, name="api_poll_open"),
+    path("groups/<str:code>/polls/start-now/", poll_mgmt_views.start_poll_now_api, name="api_poll_start_now"),
+    path("groups/<str:code>/deleted-polls/", poll_mgmt_views.deleted_polls_list_api, name="api_deleted_polls"),
+    path("polls/<int:poll_id>/open-now/", poll_mgmt_views.open_scheduled_poll_now_api, name="api_poll_open_now"),
+    path("polls/<int:poll_id>/", poll_mgmt_views.delete_poll_api, name="api_poll_delete"),
+    path("polls/<int:poll_id>/restore/", poll_mgmt_views.restore_poll_api, name="api_poll_restore"),
     path("groups/<str:code>/polls/<int:poll_id>/vote/", tea_views.cast_vote_api, name="api_cast_vote"),
     path("groups/<str:code>/polls/<int:poll_id>/close/", tea_views.poll_close_api, name="api_poll_close"),
     path("groups/<str:code>/polls/<int:poll_id>/extend/", tea_views.poll_extend_api, name="api_poll_extend"),
@@ -32,6 +51,7 @@ urlpatterns = [
     path("groups/<str:code>/unpaid/", tea_views.unpaid_api, name="api_unpaid"),
     path("groups/<str:code>/history/", tea_views.history_api, name="api_history"),
     path("groups/<str:code>/settings/", tea_views.group_settings_api, name="api_group_settings"),
+    path("groups/<str:code>/info/", tea_views.group_info_api, name="api_group_info"),
     # Superadmin (404 for non-superusers)
     path("superadmin/overview/", superadmin_views.sa_overview_api, name="api_sa_overview"),
     path("superadmin/users/", superadmin_views.sa_users_api, name="api_sa_users"),
