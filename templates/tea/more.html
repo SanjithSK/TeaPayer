@@ -1,10 +1,12 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}More · {{ group.name }} · ChaiRound{% endblock %}
 
 {% block content %}
 {% include "tea/_group_nav.html" with active_tab="more" %}
-<section class="retro-card stack">
+<section class="retro-card stack" x-data="morePage('{{ group.code }}')">
   <h1 class="text-2xl font-bold" style="margin:0">More</h1>
+
   <a href="/groups/{{ group.code }}/info/" class="retro-ticket row-between" style="min-height:56px">
     <div class="row">
       <svg width="20" height="20"><use href="#icon-user"/></svg>
@@ -15,6 +17,8 @@
     </div>
     <span class="font-bold">Open →</span>
   </a>
+
+  {% if is_admin %}
   <a href="/groups/{{ group.code }}/poll-times/" class="retro-ticket row-between" style="min-height:56px">
     <div class="row">
       <svg width="20" height="20"><use href="#icon-clock"/></svg>
@@ -25,25 +29,56 @@
     </div>
     <span class="font-bold">Open →</span>
   </a>
+  {% endif %}
+
   <a href="/groups/{{ group.code }}/history/" class="retro-ticket row-between" style="min-height:56px">
     <div class="row">
       <svg width="20" height="20"><use href="#icon-dues"/></svg>
       <div>
-        <div class="font-bold text-lg">History</div>
-        <div class="text-sm muted">Past bills, payers, and CSV export</div>
+        <div class="font-bold text-lg">{% if is_admin %}History{% else %}My history{% endif %}</div>
+        <div class="text-sm muted">{% if is_admin %}Past bills, payers, and CSV export{% else %}Bills you took part in{% endif %}</div>
       </div>
     </div>
     <span class="font-bold">Open →</span>
   </a>
+
+  {% if is_admin %}
   <a href="/groups/{{ group.code }}/settings/" class="retro-ticket row-between" style="min-height:56px">
     <div class="row">
       <svg width="20" height="20"><use href="#icon-user"/></svg>
       <div>
         <div class="font-bold text-lg">Group settings</div>
-        <div class="text-sm muted">Invite code, members, or leave group</div>
+        <div class="text-sm muted">Invite code, members, or delete group</div>
       </div>
     </div>
     <span class="font-bold">Open →</span>
   </a>
+  {% else %}
+  <a href="/profile/" class="retro-ticket row-between" style="min-height:56px">
+    <div class="row">
+      <svg width="20" height="20"><use href="#icon-user"/></svg>
+      <div>
+        <div class="font-bold text-lg">Profile</div>
+        <div class="text-sm muted">Your name, photo, UPI ID, and email preferences</div>
+      </div>
+    </div>
+    <span class="font-bold">Open →</span>
+  </a>
+
+  <button type="button" class="retro-ticket row-between" style="min-height:56px;width:100%;cursor:pointer;text-align:left;color:var(--red);font-family:inherit" @click="leaveGroup()">
+    <div class="row">
+      <svg width="20" height="20"><use href="#icon-logout"/></svg>
+      <div>
+        <div class="font-bold text-lg">Leave group</div>
+        <div class="text-sm muted">Stop receiving polls for {{ group.name }}</div>
+      </div>
+    </div>
+    <span class="font-bold">Leave</span>
+  </button>
+  {% endif %}
 </section>
+{% endblock %}
+
+{% block page_scripts %}
+<script type="module" src="{% static 'js/pages/more.js' %}"></script>
 {% endblock %}

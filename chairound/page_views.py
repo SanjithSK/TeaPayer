@@ -302,11 +302,13 @@ def group_more_page(request, code: str):
     if not request.user.is_authenticated:
         return _login_redirect(request)
     group = _require_group_member(request, code)
+    membership = Membership.objects.filter(group=group, user=request.user, active=True).first()
     return render(
         request,
         "tea/more.html",
         {
             "group": group,
+            "is_admin": bool(membership and membership.is_owner),
             "user_groups": _user_groups(request.user),
             "dashboard_prefix": getattr(settings, "DASHBOARD_URL_PREFIX", "dashboard").strip("/"),
         },

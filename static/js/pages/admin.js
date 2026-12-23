@@ -15,11 +15,25 @@ document.addEventListener('alpine:init', () => {
       q: '',
       shopForm: { name: '', city_area: '' },
       itemForm: { shop_id: '', name: '', category: 'tea', price: '15' },
-      annForm: { title: '', message: '', start_date: '', end_date: '', target_all: true },
-      emailForm: { subject: '', body: '', target: 'all' },
-      csvText: '',
-      csvPreview: null,
+      editUser: null,
+      editShop: null,
+      editItem: null,
       notice: '',
+      get usersList() {
+        return Array.isArray(this.data) ? this.data : (this.data.users || []);
+      },
+      get groupsList() {
+        return Array.isArray(this.data) ? this.data : (this.data.groups || []);
+      },
+      get suggestionsList() {
+        return Array.isArray(this.data) ? this.data : (this.data.suggestions || []);
+      },
+      get pollsList() {
+        return Array.isArray(this.data) ? this.data : (this.data.polls || []);
+      },
+      get allShops() {
+        return [...(this.data.shops || []), ...(this.data.private_shops || [])];
+      },
       init() {
         if (this.section === 'overview' && this.data.series && window.Chart) {
           this.$nextTick(() => {
@@ -30,8 +44,8 @@ document.addEventListener('alpine:init', () => {
               data: {
                 labels: this.data.series.map((s) => s.date),
                 datasets: [
-                  { label: 'Polls', data: this.data.series.map((s) => s.polls), borderColor: '#4F46E5', tension: 0.25 },
-                  { label: 'Signups', data: this.data.series.map((s) => s.signups), borderColor: '#16A34A', tension: 0.25 },
+                  { label: 'Polls', data: this.data.series.map((s) => s.polls), borderColor: '#7A4A2B', tension: 0.25 },
+                  { label: 'Signups', data: this.data.series.map((s) => s.signups), borderColor: '#2F7D5B', tension: 0.25 },
                 ],
               },
               options: { responsive: true, plugins: { legend: { position: 'bottom' } } },
@@ -60,12 +74,30 @@ document.addEventListener('alpine:init', () => {
         const res = await apiFetch(url, { method: 'POST', body: JSON.stringify(body) });
         this.notice = 'Saved!';
         setTimeout(() => (this.notice = ''), 2500);
-        if (url.includes('csv_import') && res?.preview) {
-          this.csvPreview = res;
-        } else {
-          await this.reload(reloadQuery);
-        }
+        await this.reload(reloadQuery);
         return res;
+      },
+      async openEditUser(u) {
+        const detail = await apiFetch(`/api/v1/superadmin/users/${u.id}/`);
+        this.editUser = { id: detail.id, name: detail.name, email: detail.email, upi_id: detail.upi_id || '', is_active: detail.is_active };
+      },
+      async saveUser() {
+        await this.post(`/api/v1/superadmin/users/${this.editUser.id}/`, { action: 'edit_user', ...this.editUser });
+        this.editUser = null;
+      },
+      openEditShop(s) {
+        this.editShop = { shop_id: s.id, name: s.name, city_area: s.city_area || '', active: s.active };
+      },
+      async saveShop() {
+        await this.post('/api/v1/superadmin/catalog/', { action: 'edit_shop', ...this.editShop });
+        this.editShop = null;
+      },
+      openEditItem(it) {
+        this.editItem = { item_id: it.id, name: it.name, price: it.price, category: it.category || 'tea', active: it.active };
+      },
+      async saveItem() {
+        await this.post('/api/v1/superadmin/catalog/', { action: 'edit_item', ...this.editItem });
+        this.editItem = null;
       },
       exportCsv(url, name) {
         downloadCsvBlob(url, name);

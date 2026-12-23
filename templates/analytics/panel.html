@@ -39,14 +39,15 @@
         <table class="dash-table">
           <thead><tr><th>Name</th><th>Email</th><th>Method</th><th>Groups</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
-            <template x-for="u in data.users || []" :key="u.id">
+            <template x-for="u in usersList" :key="u.id">
               <tr>
                 <td x-text="u.name"></td>
                 <td x-text="u.email"></td>
-                <td x-text="u.method"></td>
-                <td x-text="u.groups_count"></td>
+                <td x-text="u.auth_method || u.method"></td>
+                <td x-text="u.group_count ?? u.groups_count ?? 0"></td>
                 <td x-text="u.is_active ? 'Active' : 'Disabled'"></td>
-                <td style="display:flex;gap:0.35rem">
+                <td style="display:flex;flex-wrap:wrap;gap:0.35rem">
+                  <button type="button" class="dash-btn dash-btn-primary" @click="openEditUser(u)">Edit</button>
                   <button type="button" class="dash-btn" @click="post('/api/v1/superadmin/users/' + u.id + '/', {action:'toggle_active'})" x-text="u.is_active ? 'Disable' : 'Enable'"></button>
                   <button type="button" class="dash-btn" @click="post('/api/v1/superadmin/users/' + u.id + '/', {action:'force_logout'})">Force logout</button>
                 </td>
@@ -62,16 +63,18 @@
   <template x-if="section === 'groups'">
     <div class="dash-card dash-table-wrap">
       <table class="dash-table">
-        <thead><tr><th>Group</th><th>Code</th><th>Members</th><th>Schedules</th><th>Status</th><th>Action</th></tr></thead>
+        <thead><tr><th>Group</th><th>Code</th><th>Members</th><th>Schedules</th><th>Polls (mo)</th><th>Billed</th><th>Status</th><th>Action</th></tr></thead>
         <tbody>
-          <template x-for="g in data.groups || []" :key="g.id">
+          <template x-for="g in groupsList" :key="g.code">
             <tr>
-              <td x-text="g.name"></td>
+              <td><a :href="'/groups/' + g.code + '/'" style="text-decoration:underline" x-text="g.name"></a></td>
               <td x-text="g.code"></td>
-              <td x-text="g.members_count"></td>
-              <td x-text="g.schedules_count"></td>
+              <td x-text="g.member_count ?? g.members_count ?? 0"></td>
+              <td x-text="g.schedule_count ?? g.schedules_count ?? 0"></td>
+              <td x-text="g.polls_month ?? 0"></td>
+              <td>Rs.<span x-text="g.billed_total || '0.00'"></span></td>
               <td x-text="g.is_active ? 'Active' : 'Disabled'"></td>
-              <td><button type="button" class="dash-btn" @click="post('/api/v1/superadmin/groups/', {action:'toggle_active', group_id: g.id})" x-text="g.is_active ? 'Disable' : 'Enable'"></button></td>
+              <td><button type="button" class="dash-btn" @click="post('/api/v1/superadmin/groups/', {action:'toggle_active', code: g.code})" x-text="g.is_active ? 'Disable' : 'Enable'"></button></td>
             </tr>
           </template>
         </tbody>
@@ -79,7 +82,7 @@
     </div>
   </template>
 
-  <!-- CATALOG -->
+  <!-- CATALOG (SHOPS & PRODUCTS — COMMON + GROUP PRIVATE) -->
   <template x-if="section === 'catalog'">
     <div style="display:flex;flex-direction:column;gap:1rem">
       <div class="dash-card" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center">
@@ -88,27 +91,82 @@
         <input class="dash-input" x-model="shopForm.city_area" placeholder="City / area" />
         <button type="button" class="dash-btn dash-btn-primary" @click="post('/api/v1/superadmin/catalog/', {action:'create_shop', ...shopForm}); shopForm.name=''">Add Shop</button>
       </div>
+
       <div class="dash-card" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center">
-        <strong>New Common Product:</strong>
+        <strong>New Product:</strong>
         <select class="dash-input" x-model="itemForm.shop_id">
           <option value="">Select shop...</option>
-          <template x-for="s in data.common_shops || []" :key="s.id"><option :value="s.id" x-text="s.name"></option></template>
+          <template x-for="s in allShops" :key="s.id"><option :value="s.id" x-text="s.name + (s.is_common ? ' (Common)' : ' (' + s.group_name + ')')"></option></template>
         </select>
         <input class="dash-input" x-model="itemForm.name" placeholder="Product name" />
+        <select class="dash-input" x-model="itemForm.category">
+          <option value="tea">Tea</option><option value="coffee">Coffee</option><option value="snacks">Snacks</option><option value="other">Other</option>
+        </select>
         <input class="dash-input" x-model="itemForm.price" type="number" step="0.5" style="width:90px" />
         <button type="button" class="dash-btn dash-btn-primary" @click="post('/api/v1/superadmin/catalog/', {action:'create_item', ...itemForm}); itemForm.name=''">Add Product</button>
       </div>
+
       <div class="dash-card dash-table-wrap">
+        <div style="font-weight:700;margin-bottom:0.5rem">Shops (Common & Private)</div>
         <table class="dash-table">
-          <thead><tr><th>Product</th><th>Shop</th><th>Price</th><th>Active</th><th>Action</th></tr></thead>
+          <thead><tr><th>Shop</th><th>Scope</th><th>Area</th><th>Active</th><th>Actions</th></tr></thead>
           <tbody>
-            <template x-for="it in data.common_items || []" :key="it.id">
+            <template x-for="s in allShops" :key="s.id">
+              <tr>
+                <td x-text="s.name"></td>
+                <td x-text="s.is_common ? 'Common' : s.group_name"></td>
+                <td x-text="s.city_area || '-'"></td>
+                <td x-text="s.active ? 'Yes' : 'No'"></td>
+                <td style="display:flex;gap:0.35rem">
+                  <button type="button" class="dash-btn" @click="openEditShop(s)">Edit</button>
+                  <button type="button" class="dash-btn dash-btn-danger" @click="post('/api/v1/superadmin/catalog/', {action:'delete_shop', shop_id: s.id})">Delete</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="dash-card dash-table-wrap">
+        <div style="font-weight:700;margin-bottom:0.5rem">Common Products</div>
+        <table class="dash-table">
+          <thead><tr><th>Product</th><th>Shop</th><th>Category</th><th>Price</th><th>Active</th><th>Actions</th></tr></thead>
+          <tbody>
+            <template x-for="it in data.items || []" :key="it.id">
               <tr>
                 <td x-text="it.name"></td>
                 <td x-text="it.shop_name"></td>
+                <td x-text="it.category"></td>
                 <td>Rs.<span x-text="it.price"></span></td>
                 <td x-text="it.active ? 'Yes' : 'No'"></td>
-                <td><button type="button" class="dash-btn" @click="post('/api/v1/superadmin/catalog/', {action:'toggle_item', item_id: it.id})">Toggle</button></td>
+                <td style="display:flex;gap:0.35rem">
+                  <button type="button" class="dash-btn" @click="openEditItem(it)">Edit</button>
+                  <button type="button" class="dash-btn" @click="post('/api/v1/superadmin/catalog/', {action:'toggle_item', item_id: it.id})">Toggle</button>
+                  <button type="button" class="dash-btn dash-btn-danger" @click="post('/api/v1/superadmin/catalog/', {action:'delete_item', item_id: it.id})">Delete</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="dash-card dash-table-wrap">
+        <div style="font-weight:700;margin-bottom:0.5rem">Group-Private Products</div>
+        <table class="dash-table">
+          <thead><tr><th>Product</th><th>Group</th><th>Shop</th><th>Price</th><th>Active</th><th>Actions</th></tr></thead>
+          <tbody>
+            <template x-for="it in data.private_items || []" :key="it.id">
+              <tr>
+                <td x-text="it.name"></td>
+                <td x-text="it.group_name"></td>
+                <td x-text="it.shop_name"></td>
+                <td>Rs.<span x-text="it.price"></span></td>
+                <td x-text="it.active ? 'Yes' : 'No'"></td>
+                <td style="display:flex;gap:0.35rem">
+                  <button type="button" class="dash-btn" @click="openEditItem(it)">Edit</button>
+                  <button type="button" class="dash-btn" @click="post('/api/v1/superadmin/catalog/', {action:'toggle_item', item_id: it.id})">Toggle</button>
+                  <button type="button" class="dash-btn dash-btn-danger" @click="post('/api/v1/superadmin/catalog/', {action:'delete_item', item_id: it.id})">Delete</button>
+                </td>
               </tr>
             </template>
           </tbody>
@@ -123,15 +181,15 @@
       <table class="dash-table">
         <thead><tr><th>Group</th><th>Kind</th><th>Name</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>
-          <template x-for="s in data.suggestions || []" :key="s.id">
+          <template x-for="s in suggestionsList" :key="s.id">
             <tr>
               <td x-text="s.group_name"></td>
               <td x-text="s.kind"></td>
               <td x-text="s.name"></td>
               <td x-text="s.status"></td>
               <td style="display:flex;gap:0.35rem" x-show="s.status === 'pending'">
-                <button type="button" class="dash-btn dash-btn-primary" @click="post('/api/v1/superadmin/suggestions/', {action:'approve', id: s.id})">Approve</button>
-                <button type="button" class="dash-btn dash-btn-danger" @click="post('/api/v1/superadmin/suggestions/', {action:'reject', id: s.id, reason:'Not eligible'})">Reject</button>
+                <button type="button" class="dash-btn dash-btn-primary" @click="post('/api/v1/superadmin/suggestions/', {suggestion_id: s.id, decision:'approve'})">Approve</button>
+                <button type="button" class="dash-btn dash-btn-danger" @click="post('/api/v1/superadmin/suggestions/', {suggestion_id: s.id, decision:'reject', reason:'Not eligible'})">Reject</button>
               </td>
             </tr>
           </template>
@@ -140,16 +198,25 @@
     </div>
   </template>
 
-  <!-- POLLS -->
+  <!-- POLLS & BILLS -->
   <template x-if="section === 'polls'">
     <div class="dash-card dash-table-wrap">
       <table class="dash-table">
-        <thead><tr><th>Date</th><th>Group</th><th>Title</th><th>Status</th><th>Payer</th><th>Total</th></tr></thead>
+        <thead><tr><th>Date</th><th>Group</th><th>Title</th><th>Kind</th><th>Status</th><th>Payer</th><th>Total</th><th>Actions</th></tr></thead>
         <tbody>
-          <template x-for="p in data.polls || []" :key="p.id">
-            <tr>
-              <td x-text="p.date"></td><td x-text="p.group_name"></td><td x-text="p.title"></td>
-              <td x-text="p.status"></td><td x-text="p.payer || '-'"></td><td x-text="p.total ? 'Rs.' + p.total : '-'"></td>
+          <template x-for="p in pollsList" :key="p.id">
+            <tr :style="p.deleted ? 'opacity:0.55' : ''">
+              <td x-text="p.date"></td>
+              <td x-text="p.group_name"></td>
+              <td x-text="p.title"></td>
+              <td x-text="p.kind"></td>
+              <td x-text="p.deleted ? 'Deleted' : p.status"></td>
+              <td x-text="p.payer || '-'"></td>
+              <td x-text="p.bill_total ? 'Rs.' + p.bill_total : '-'"></td>
+              <td style="display:flex;gap:0.35rem">
+                <a x-show="p.bill_id && !p.deleted" :href="'/bills/' + p.bill_id + '/split/'" class="dash-btn">Split</a>
+                <button type="button" class="dash-btn" @click="post('/api/v1/superadmin/polls/', {action:'toggle_delete', poll_id: p.id})" x-text="p.deleted ? 'Restore' : 'Delete'"></button>
+              </td>
             </tr>
           </template>
         </tbody>
@@ -163,5 +230,51 @@
       <pre style="white-space:pre-wrap;font-size:12px;margin:0" x-text="JSON.stringify(data, null, 2)"></pre>
     </div>
   </template>
+
+  <!-- Edit User Modal -->
+  <div x-show="editUser" x-cloak style="position:fixed;inset:0;background:rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;z-index:80;padding:1rem" @click.self="editUser = null">
+    <form class="dash-card" style="width:100%;max-width:420px;display:flex;flex-direction:column;gap:0.75rem" x-show="editUser" @submit.prevent="saveUser()">
+      <strong>Edit User</strong>
+      <input class="dash-input" x-model="editUser.name" placeholder="Display name" />
+      <input class="dash-input" x-model="editUser.email" type="email" placeholder="Email" />
+      <input class="dash-input" x-model="editUser.upi_id" placeholder="UPI ID" />
+      <label style="display:flex;align-items:center;gap:0.5rem"><input type="checkbox" x-model="editUser.is_active" /> Active</label>
+      <div style="display:flex;justify-content:flex-end;gap:0.5rem">
+        <button type="button" class="dash-btn" @click="editUser = null">Cancel</button>
+        <button type="submit" class="dash-btn dash-btn-primary">Save</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Edit Shop Modal -->
+  <div x-show="editShop" x-cloak style="position:fixed;inset:0;background:rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;z-index:80;padding:1rem" @click.self="editShop = null">
+    <form class="dash-card" style="width:100%;max-width:420px;display:flex;flex-direction:column;gap:0.75rem" x-show="editShop" @submit.prevent="saveShop()">
+      <strong>Edit Shop</strong>
+      <input class="dash-input" x-model="editShop.name" required placeholder="Shop name" />
+      <input class="dash-input" x-model="editShop.city_area" placeholder="City / area" />
+      <label style="display:flex;align-items:center;gap:0.5rem"><input type="checkbox" x-model="editShop.active" /> Active</label>
+      <div style="display:flex;justify-content:flex-end;gap:0.5rem">
+        <button type="button" class="dash-btn" @click="editShop = null">Cancel</button>
+        <button type="submit" class="dash-btn dash-btn-primary">Save</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Edit Item Modal -->
+  <div x-show="editItem" x-cloak style="position:fixed;inset:0;background:rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;z-index:80;padding:1rem" @click.self="editItem = null">
+    <form class="dash-card" style="width:100%;max-width:420px;display:flex;flex-direction:column;gap:0.75rem" x-show="editItem" @submit.prevent="saveItem()">
+      <strong>Edit Product</strong>
+      <input class="dash-input" x-model="editItem.name" required placeholder="Product name" />
+      <input class="dash-input" x-model="editItem.price" type="number" step="0.5" required placeholder="Price" />
+      <select class="dash-input" x-model="editItem.category">
+        <option value="tea">Tea</option><option value="coffee">Coffee</option><option value="snacks">Snacks</option><option value="other">Other</option>
+      </select>
+      <label style="display:flex;align-items:center;gap:0.5rem"><input type="checkbox" x-model="editItem.active" /> Active</label>
+      <div style="display:flex;justify-content:flex-end;gap:0.5rem">
+        <button type="button" class="dash-btn" @click="editItem = null">Cancel</button>
+        <button type="submit" class="dash-btn dash-btn-primary">Save</button>
+      </div>
+    </form>
+  </div>
 </div>
 {% endblock %}

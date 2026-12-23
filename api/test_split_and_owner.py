@@ -112,6 +112,20 @@ def test_owner_permissions_and_member_isolation(setup_group):
     assert wc.get(f"/groups/{g.code}/poll-times/").status_code == 404
     assert wc.get(f"/groups/{g.code}/settings/").status_code == 404
 
+    # More page hides admin-only links from members and offers Leave group
+    more_html = wc.get(f"/groups/{g.code}/more/").content.decode()
+    assert f"/groups/{g.code}/poll-times/" not in more_html
+    assert f"/groups/{g.code}/settings/" not in more_html
+    assert "Leave group" in more_html
+    assert "My history" in more_html
+
+    # Group admin sees Poll times and Group settings on More page
+    wc_admin = Client()
+    wc_admin.force_login(setup_group["owner"])
+    more_admin_html = wc_admin.get(f"/groups/{g.code}/more/").content.decode()
+    assert f"/groups/{g.code}/poll-times/" in more_admin_html
+    assert f"/groups/{g.code}/settings/" in more_admin_html
+
     # Outsider gets 404 everywhere
     c.force_authenticate(user=outsider)
     assert c.get(f"/api/v1/groups/{g.code}/today/").status_code == 404

@@ -120,6 +120,19 @@ def sa_user_detail_api(request, user_id: int):
             target.is_active = not target.is_active
             target.save(update_fields=["is_active"])
             log_superadmin_action(request.user, "user_status_changed", "User", target.id, f"is_active={target.is_active}")
+        elif action == "edit_user":
+            if "name" in request.data:
+                prof.display_name = sanitize_text(request.data.get("name", ""), max_length=50)
+            if "upi_id" in request.data:
+                prof.upi_id = sanitize_text(request.data.get("upi_id", ""), max_length=100)
+            prof.save(update_fields=["display_name", "upi_id"])
+            if "email" in request.data and request.data.get("email"):
+                target.email = sanitize_text(request.data.get("email", ""), max_length=254).lower()
+                target.save(update_fields=["email"])
+            if "is_active" in request.data and target.id != request.user.id:
+                target.is_active = bool(request.data.get("is_active"))
+                target.save(update_fields=["is_active"])
+            log_superadmin_action(request.user, "user_edited", "User", target.id, prof.display_name)
         elif action == "force_logout":
             for s in Session.objects.all():
                 if str(s.get_decoded().get("_auth_user_id")) == str(target.id):
@@ -131,6 +144,7 @@ def sa_user_detail_api(request, user_id: int):
             "id": target.id,
             "name": prof.name,
             "email": target.email,
+            "upi_id": prof.upi_id,
             "masked_upi": mask_upi(prof.upi_id),
             "auth_method": prof.auth_method,
             "is_active": target.is_active,
@@ -189,10 +203,42 @@ def sa_catalog_api(request):
         if action == "create_shop":
             sh = Shop.objects.create(group=None, name=sanitize_text(request.data.get("name", ""), max_length=80), city_area=sanitize_text(request.data.get("city_area", ""), max_length=100))
             log_superadmin_action(request.user, "create_common_shop", "Shop", sh.id, sh.name)
+        elif action == "edit_shop":
+            sh = get_object_or_404(Shop, id=int(request.data.get("shop_id")))
+            sh.name = sanitize_text(request.data.get("name", sh.name), max_length=80) or sh.name
+            sh.city_area = sanitize_text(request.data.get("city_area", sh.city_area), max_length=100)
+            sh.active = bool(request.data.get("active", sh.active))
+            sh.save(update_fields=["name", "city_area", "active"])
+            log_superadmin_action(request.user, "edit_shop", "Shop", sh.id, sh.name)
+        elif action == "delete_shop":
+            sh = get_object_or_404(Shop, id=int(request.data.get("shop_id")))
+            sh.is_deleted = True
+            sh.active = False
+            sh.save(update_fields=["is_deleted", "active"])
+            log_superadmin_action(request.user, "delete_shop", "Shop", sh.id, sh.name)
         elif action == "create_item":
-            sh = get_object_or_404(Shop, id=int(request.data.get("shop_id")), group__isnull=True)
-            it = Item.objects.create(shop=sh, group=None, name=sanitize_text(request.data.get("name", ""), max_length=80), category=request.data.get("category", "tea"), price=Decimal(str(request.data.get("price", "0"))))
+            sh = get_object_or_404(Shop, id=int(request.data.get("shop_id")))
+            it = Item.objects.create(shop=sh, group=sh.group, name=sanitize_text(request.data.get("name", ""), max_length=80), category=request.data.get("category", "tea"), price=Decimal(str(request.data.get("price", "0"))))
             log_superadmin_action(request.user, "create_common_item", "Item", it.id, it.name)
+        elif action == "edit_item":
+            it = get_object_or_404(Item, id=int(request.data.get("item_id")))
+            it.name = sanitize_text(request.data.get("name", it.name), max_length=80) or it.name
+            it.price = Decimal(str(request.data.get("price", it.price)))
+            it.category = request.data.get("category", it.category)
+            it.active = bool(request.data.get("active", it.active))
+            it.save(update_fields=["name", "price", "category", "active"])
+            log_superadmin_action(request.user, "edit_item", "Item", it.id, f"{it.name} Rs.{it.price}")
+        elif action == "toggle_item":
+            it = get_object_or_404(Item, id=int(request.data.get("item_id")))
+            it.active = not it.active
+            it.save(update_fields=["active"])
+            log_superadmin_action(request.user, "toggle_item", "Item", it.id, f"active={it.active}")
+        elif action == "delete_item":
+            it = get_object_or_404(Item, id=int(request.data.get("item_id")))
+            it.is_deleted = True
+            it.active = False
+            it.save(update_fields=["is_deleted", "active"])
+            log_superadmin_action(request.user, "delete_item", "Item", it.id, it.name)
         elif action == "bulk_items":
             ids = request.data.get("item_ids") or []
             active = request.data.get("bulk_op") == "activate"
@@ -215,9 +261,10 @@ def sa_catalog_api(request):
 
     return Response(
         {
-            "shops": [{"id": s.id, "name": s.name, "city_area": s.city_area, "active": s.active} for s in Shop.objects.filter(group__isnull=True, is_deleted=False)],
+            "shops": [{"id": s.id, "name": s.name, "city_area": s.city_area, "active": s.active, "is_common": True} for s in Shop.objects.filter(group__isnull=True, is_deleted=False)],
+            "private_shops": [{"id": s.id, "name": s.name, "group_name": s.group.name, "city_area": s.city_area, "active": s.active, "is_common": False} for s in Shop.objects.filter(group__isnull=False, is_deleted=False).select_related("group")],
             "items": [{"id": i.id, "shop_id": i.shop_id, "shop_name": i.shop.name, "name": i.name, "category": i.category, "price": str(i.price), "active": i.active} for i in Item.objects.filter(group__isnull=True, is_deleted=False).select_related("shop")],
-            "private_items": [{"id": i.id, "group_name": i.group.name, "shop_name": i.shop.name, "name": i.name, "price": str(i.price)} for i in Item.objects.filter(group__isnull=False, is_deleted=False).select_related("shop", "group")[:100]],
+            "private_items": [{"id": i.id, "shop_id": i.shop_id, "group_name": i.group.name, "shop_name": i.shop.name, "name": i.name, "category": i.category, "price": str(i.price), "active": i.active} for i in Item.objects.filter(group__isnull=False, is_deleted=False).select_related("shop", "group")[:200]],
         }
     )
 
@@ -273,10 +320,30 @@ def sa_suggestions_api(request):
     )
 
 
-@api_view(["GET"])
+@api_view(["GET", "POST"])
 @permission_classes([IsSuperuser])
 def sa_polls_api(request):
-    qs = Poll.objects.select_related("group", "schedule", "payer_pick__member__user__profile", "bill").order_by("-date", "-opens_at")[:150]
+    if request.method == "POST":
+        action = request.data.get("action")
+        poll = get_object_or_404(Poll, id=int(request.data.get("poll_id")))
+        if action == "toggle_delete":
+            if poll.deleted_at:
+                poll.deleted_at = None
+                poll.deleted_by = None
+                poll.save(update_fields=["deleted_at", "deleted_by"])
+            else:
+                poll.deleted_at = timezone.now()
+                poll.deleted_by = request.user
+                poll.save(update_fields=["deleted_at", "deleted_by"])
+            log_superadmin_action(request.user, "poll_toggle_delete", "Poll", poll.id)
+        elif action == "update_status":
+            st = request.data.get("status")
+            if st in dict(Poll.Status.choices):
+                poll.status = st
+                poll.save(update_fields=["status"])
+                log_superadmin_action(request.user, "poll_status_changed", "Poll", poll.id, st)
+
+    qs = Poll.objects.select_related("group", "schedule", "payer_pick__member__user__profile", "bill").order_by("-date", "-opens_at")[:200]
     return Response(
         [
             {
@@ -285,8 +352,11 @@ def sa_polls_api(request):
                 "group_name": p.group.name,
                 "group_code": p.group.code,
                 "title": p.display_title,
+                "kind": p.kind,
                 "status": p.status,
+                "deleted": p.deleted_at is not None,
                 "payer": p.payer_pick.member.display_name if hasattr(p, "payer_pick") else None,
+                "bill_id": p.bill.id if hasattr(p, "bill") else None,
                 "bill_total": str(p.bill.total_amount) if hasattr(p, "bill") else None,
             }
             for p in qs
