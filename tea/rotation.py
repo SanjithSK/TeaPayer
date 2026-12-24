@@ -263,7 +263,6 @@ def mark_member_paid_offline(
             action="mark_paid_offline",
             detail=f"{target_member.display_name} marked paid offline on {eff_date.isoformat()}: {cm.paid_offline_note}",
         )
-        _maybe_close_cycle(cycle)
         return cm
 
 
@@ -518,4 +517,3 @@ def rebuild_rotation(group: Group) -> None:
                     if member.last_paid_at is None or member.last_paid_at < off_dt:
                         member.last_paid_at = off_dt
                         member.save(update_fields=["last_paid_at"])
-                _maybe_close_cycle(cycle)

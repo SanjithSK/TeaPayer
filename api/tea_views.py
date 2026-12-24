@@ -1045,6 +1045,7 @@ def fairness_api(request, code: str):
         if action == "reset_rotation":
             reason = sanitize_text(request.data.get("reason", ""), max_length=200)
             reset_rotation(group, actor=request.user, reason=reason)
+            group.refresh_from_db(fields=["rotation_reset_at"])
         elif action == "mark_paid_offline":
             target = get_object_or_404(Membership, id=int(request.data.get("member_id", 0)), group=group, active=True)
             raw_date = (request.data.get("offline_date") or "").strip()
@@ -1288,6 +1289,7 @@ def group_settings_api(request, code: str):
         elif action == "reset_rotation":
             reason = sanitize_text(request.data.get("reason", ""), max_length=200)
             reset_rotation(group, actor=request.user, reason=reason)
+            group.refresh_from_db(fields=["rotation_reset_at"])
 
     from accounts.services import get_or_create_profile
     resp_data = {
