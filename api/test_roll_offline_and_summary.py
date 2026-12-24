@@ -332,7 +332,15 @@ def test_upi_qr_generation_and_non_payer_today_view(trio_env):
         m.user.profile.upi_id = f"{m.user.username}@upi"
         m.user.profile.save(update_fields=["upi_id"])
 
-    poll = _make_open_poll(g, trio_env["schedule"], trio_env["shop"], date.today())
+    poll = Poll.objects.create(
+        group=g,
+        schedule=trio_env["schedule"],
+        shop=trio_env["shop"],
+        date=timezone.localdate(),
+        status=Poll.Status.OPEN,
+        opens_at=timezone.now(),
+        closes_at=timezone.now() + timedelta(minutes=30),
+    )
     Vote.objects.create(poll=poll, member=ramesh, item=tea, quantity=1)
     Vote.objects.create(poll=poll, member=suresh, item=tea, quantity=2)
     pick, bill = close_poll_and_finalize(poll)
