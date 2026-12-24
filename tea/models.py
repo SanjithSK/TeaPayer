@@ -35,6 +35,7 @@ class Group(models.Model):
     invite_code = models.CharField(max_length=32, unique=True, default=default_invite_code)
     invite_enabled = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True)
+    rotation_reset_at = models.DateTimeField(null=True, blank=True)
     image_256 = models.CharField(max_length=255, blank=True, default="")
     image_96 = models.CharField(max_length=255, blank=True, default="")
     image_version = models.PositiveIntegerField(default=1)
@@ -379,11 +380,28 @@ class Vote(models.Model):
             return [(self.item, self.quantity)]
         return []
 
+    def get_order_entries(self) -> list[tuple["Item", int, int]]:
+        """Return (item, quantity, without_sugar_qty) tuples for display & restaurant summary."""
+        if self.is_skip:
+            return []
+        vis = list(self.vote_items.select_related("item").order_by("id"))
+        if vis:
+            out = []
+            for vi in vis:
+                if vi.item_id:
+                    ns = max(0, min(vi.quantity, vi.without_sugar_qty or 0))
+                    out.append((vi.item, vi.quantity, ns))
+            return out
+        if self.item_id:
+            return [(self.item, self.quantity, 0)]
+        return []
+
 
 class VoteItem(models.Model):
     vote = models.ForeignKey(Vote, on_delete=models.CASCADE, related_name="vote_items")
     item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name="vote_items")
     quantity = models.PositiveSmallIntegerField(default=1)
+    without_sugar_qty = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         unique_together = ("vote", "item")
@@ -411,10 +429,17 @@ class CycleMember(models.Model):
     member = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="cycle_entries")
     attended = models.BooleanField(default=False)
     paid_poll = models.ForeignKey(Poll, on_delete=models.SET_NULL, null=True, blank=True, related_name="paid_cycle_entries")
+    paid_offline = models.BooleanField(default=False)
+    paid_offline_date = models.DateField(null=True, blank=True)
+    paid_offline_note = models.CharField(max_length=120, blank=True, default="")
     excused = models.BooleanField(default=False)
 
     class Meta:
         unique_together = ("cycle", "member")
+
+    @property
+    def has_paid(self) -> bool:
+        return self.paid_poll_id is not None or self.paid_offline
 
 
 class PayerPick(models.Model):

@@ -173,16 +173,45 @@
                   <span class="pill" style="background:var(--mustard);color:#2B1A10" x-text="'Rs.' + it.price"></span>
                 </button>
 
-                <div class="row-between" x-show="(selectedItems[String(it.id)] || 0) > 0" style="border-top:1px solid rgba(0,0,0,0.12);padding-top:0.5rem">
-                  <span class="text-sm font-bold">Quantity</span>
-                  <div class="row" style="gap:0.5rem">
-                    <button type="button" class="stepper-btn" :aria-label="'Decrease ' + it.name + ' quantity'" @click="stepQty(it.id, -1)">
-                      <svg width="16" height="16"><use href="#icon-minus"/></svg>
-                    </button>
-                    <strong class="text-lg" style="min-width:1.5rem;text-align:center" x-text="selectedItems[String(it.id)] || 0"></strong>
-                    <button type="button" class="stepper-btn" :aria-label="'Increase ' + it.name + ' quantity'" :disabled="(selectedItems[String(it.id)] || 0) >= 5" @click="stepQty(it.id, 1)">
-                      <svg width="16" height="16"><use href="#icon-plus"/></svg>
-                    </button>
+                <div class="stack-sm" x-show="(selectedItems[String(it.id)] || 0) > 0" style="border-top:1px solid rgba(0,0,0,0.12);padding-top:0.5rem">
+                  <div class="row-between">
+                    <span class="text-sm font-bold">Quantity</span>
+                    <div class="row" style="gap:0.5rem">
+                      <button type="button" class="stepper-btn" :aria-label="'Decrease ' + it.name + ' quantity'" @click="stepQty(it.id, -1)">
+                        <svg width="16" height="16"><use href="#icon-minus"/></svg>
+                      </button>
+                      <strong class="text-lg" style="min-width:1.5rem;text-align:center" x-text="selectedItems[String(it.id)] || 0"></strong>
+                      <button type="button" class="stepper-btn" :aria-label="'Increase ' + it.name + ' quantity'" :disabled="(selectedItems[String(it.id)] || 0) >= 5" @click="stepQty(it.id, 1)">
+                        <svg width="16" height="16"><use href="#icon-plus"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="row-between" x-show="it.has_sugar_option" style="gap:0.5rem">
+                    <span class="text-xs font-bold muted">Sugar</span>
+                    <template x-if="(selectedItems[String(it.id)] || 0) === 1">
+                      <div class="row" style="gap:6px">
+                        <button type="button" class="sugar-chip"
+                                :class="(selectedNoSugar[String(it.id)] || 0) === 0 && 'active'"
+                                @click="setSugar(it.id, false)">With sugar</button>
+                        <button type="button" class="sugar-chip"
+                                :class="(selectedNoSugar[String(it.id)] || 0) >= 1 && 'active'"
+                                @click="setSugar(it.id, true)">Without sugar</button>
+                      </div>
+                    </template>
+                    <template x-if="(selectedItems[String(it.id)] || 0) > 1">
+                      <div class="row" style="gap:6px">
+                        <span class="text-xs muted">Without sugar:</span>
+                        <button type="button" class="stepper-btn stepper-btn-xs" :aria-label="'Decrease without sugar count for ' + it.name"
+                                :disabled="(selectedNoSugar[String(it.id)] || 0) <= 0" @click="stepNoSugar(it.id, -1)">
+                          <svg width="12" height="12"><use href="#icon-minus"/></svg>
+                        </button>
+                        <strong class="text-sm" style="min-width:1.1rem;text-align:center" x-text="selectedNoSugar[String(it.id)] || 0"></strong>
+                        <button type="button" class="stepper-btn stepper-btn-xs" :aria-label="'Increase without sugar count for ' + it.name"
+                                :disabled="(selectedNoSugar[String(it.id)] || 0) >= (selectedItems[String(it.id)] || 0)" @click="stepNoSugar(it.id, 1)">
+                          <svg width="12" height="12"><use href="#icon-plus"/></svg>
+                        </button>
+                      </div>
+                    </template>
                   </div>
                 </div>
               </div>
@@ -252,10 +281,16 @@
           <summary class="font-bold underline" style="cursor:pointer">Re-pick or choose payer manually</summary>
           <div class="stack-sm" style="margin-top:0.65rem">
             <select x-model="repickMode" class="retro-input">
+              <option value="paid_offline" x-text="'Mark ' + (state.poll_state?.payer_pick?.name || 'payer') + ' already paid offline & re-pick'"></option>
               <option value="mark_absent" x-text="'Mark ' + (state.poll_state?.payer_pick?.name || 'payer') + ' absent & re-pick'"></option>
               <option value="just_repick">Just re-pick (no penalty)</option>
               <option value="manual">Choose payer manually</option>
             </select>
+            <div class="stack-sm" x-show="repickMode === 'paid_offline'">
+              <label class="text-xs font-bold muted" for="repick-offline-date">Date they paid offline</label>
+              <input id="repick-offline-date" type="date" x-model="repickOfflineDate" class="retro-input" />
+              <div class="text-xs muted">Keeps their order in today's bill split and marks them as already paid for this round.</div>
+            </div>
             <select x-show="repickMode === 'manual'" x-model="repickMemberId" class="retro-input">
               <option value="">Select member...</option>
               <template x-for="m in state.active_members || []" :key="m.id"><option :value="m.id" x-text="m.name"></option></template>
@@ -264,6 +299,50 @@
             <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="repickPayer()">Confirm re-pick</button>
           </div>
         </details>
+      </section>
+
+      <!-- Order summary for restaurant (separate from split) -->
+      <section class="retro-card stack-sm" x-show="(orderSummary?.total_items || 0) > 0" x-cloak aria-label="Order summary for restaurant">
+        <div class="row-between">
+          <div>
+            <h2 class="text-xl font-bold" style="margin:0">Order summary</h2>
+            <div class="text-xs muted">Easy to read out at the restaurant · split bill is separate</div>
+          </div>
+          <span class="pill chip-pending" x-text="orderSummary.total_items + (orderSummary.total_items === 1 ? ' item' : ' items') + ' · ' + orderSummary.total_people + (orderSummary.total_people === 1 ? ' person' : ' people')"></span>
+        </div>
+
+        <div class="stack-sm">
+          <template x-for="row in orderSummary.items || []" :key="row.item_id">
+            <div class="order-summary-row">
+              <div class="row" style="gap:10px;align-items:center">
+                <span class="order-qty-badge" x-text="row.total_qty"></span>
+                <div>
+                  <div class="font-bold text-lg" x-text="row.name + ' ' + row.total_qty"></div>
+                  <div class="row" style="gap:6px;margin-top:2px" x-show="row.has_sugar_option">
+                    <span class="pill" style="font-size:0.75rem;padding:2px 8px" x-show="row.with_sugar_qty > 0"
+                          x-text="row.with_sugar_qty + ' with sugar'"></span>
+                    <span class="pill" style="font-size:0.75rem;padding:2px 8px;background:var(--surface-card)" x-show="row.without_sugar_qty > 0"
+                          x-text="row.without_sugar_qty + ' without sugar'"></span>
+                  </div>
+                  <div class="text-xs muted" x-show="!row.has_sugar_option && row.shop_name" x-text="row.shop_name"></div>
+                </div>
+              </div>
+              <span class="text-xs muted" style="text-align:right" x-show="row.has_sugar_option"
+                    x-text="row.summary_text"></span>
+            </div>
+          </template>
+        </div>
+
+        <div class="row" style="padding-top:4px">
+          <button type="button" class="retro-btn retro-btn-sm" @click="copyOrderSummary()">
+            <svg width="14" height="14"><use :href="copiedSummary ? '#icon-check' : '#icon-copy'"/></svg>
+            <span x-text="copiedSummary ? 'Copied!' : 'Copy order'"></span>
+          </button>
+          <a :href="'https://wa.me/?text=' + encodeURIComponent(orderSummary.copy_text || '')"
+             target="_blank" rel="noopener noreferrer" class="retro-btn retro-btn-teal retro-btn-sm">
+            <svg width="14" height="14"><use href="#icon-share"/></svg> Send on WhatsApp
+          </a>
+        </div>
       </section>
 
       <!-- Live orders -->

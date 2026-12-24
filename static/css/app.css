@@ -910,6 +910,70 @@ summary:focus-visible {
   max-width: 420px;
 }
 
+/* Sugar toggle & restaurant order summary */
+.sugar-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 10px;
+  min-height: 32px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-color);
+  background-color: var(--surface-card);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.sugar-chip:hover {
+  border-color: var(--chai);
+  color: var(--text-main);
+}
+
+.sugar-chip.active {
+  background-color: var(--chai);
+  border-color: var(--chai);
+  color: var(--chai-fg);
+}
+
+.stepper-btn-xs {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: 8px;
+}
+
+.order-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background-color: var(--surface-alt);
+}
+
+.order-qty-badge {
+  min-width: 38px;
+  height: 38px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background-color: var(--mustard);
+  color: var(--mustard-fg);
+  font-weight: 700;
+  font-size: 1.15rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 [x-cloak] {
   display: none !important;
 }

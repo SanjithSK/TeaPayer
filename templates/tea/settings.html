@@ -48,6 +48,17 @@
       </template>
     </div>
 
+    <div class="retro-ticket stack-sm" x-show="isOwner">
+      <div class="row-between">
+        <div>
+          <div class="font-bold">Turn order / Roll</div>
+          <div class="text-sm muted">Reset everyone back to Round #1 after testing or to start fresh. Past bills and dues are kept safe.</div>
+          <div class="text-xs muted" x-show="rotationResetAt" style="margin-top:4px" x-text="'Last reset: ' + fmtDate(rotationResetAt)"></div>
+        </div>
+        <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="resetRoll()">Reset roll</button>
+      </div>
+    </div>
+
     <div class="row" style="padding-top:8px">
       <button type="button" class="retro-btn retro-btn-sm" x-show="!isOwner" @click="leaveGroup()">Leave group</button>
       <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" x-show="isOwner" @click="deleteGroup()">Delete group</button>

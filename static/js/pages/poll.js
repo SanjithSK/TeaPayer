@@ -57,24 +57,32 @@ document.addEventListener('alpine:init', () => {
     const init = readPageState();
     const code = init.group?.code || '';
     const map = {};
+    const nsMap = {};
     if (init.my_order && !init.my_order.is_skip) {
-      for (const it of init.my_order.items || []) map[String(it.item_id)] = it.quantity;
+      for (const it of init.my_order.items || []) {
+        map[String(it.item_id)] = it.quantity;
+        nsMap[String(it.item_id)] = it.without_sugar_qty || 0;
+      }
     } else if (init.my_vote && init.my_vote.choice !== 'skip') {
       map[String(init.my_vote.choice)] = init.my_vote.quantity || 1;
+      nsMap[String(init.my_vote.choice)] = 0;
     }
 
     return {
       code,
       state: init,
       selectedItems: map,
+      selectedNoSugar: nsMap,
       isSkip: Boolean(init.my_order?.is_skip || init.my_vote?.choice === 'skip'),
       savedFlash: false,
       wsConnected: true,
       adminOpen: false,
-      repickMode: 'mark_absent',
+      repickMode: 'paid_offline',
       repickMemberId: '',
       repickReason: '',
+      repickOfflineDate: init.default_offline_date || '',
       copiedLink: false,
+      copiedSummary: false,
       setupDismissed: localStorage.getItem(`chai_setup_done_${code}`) === '1',
       introDismissed: localStorage.getItem(`chai_intro_done_${code}`) === '1',
       spinner: null,
@@ -107,6 +115,7 @@ document.addEventListener('alpine:init', () => {
       get members() { return this.state.poll_state?.members || []; },
       get votedCount() { return this.state.poll_state?.voted_count || 0; },
       get totalMembers() { return this.state.poll_state?.total_members || 0; },
+      get orderSummary() { return this.state.poll_state?.order_summary || { total_people: 0, total_items: 0, items: [], copy_text: '' }; },
       get adminLabel() { return this.state.admin_names?.[0] || 'your group admin'; },
       get inviteCode() { return this.state.group?.invite_code || this.code; },
       get inviteUrl() { return `${window.location.origin}/?join=${this.inviteCode}`; },
@@ -130,8 +139,12 @@ document.addEventListener('alpine:init', () => {
       },
       syncLocalOrderFromState() {
         const nextMap = {};
+        const nextNs = {};
         if (this.state.my_order && !this.state.my_order.is_skip) {
-          for (const it of this.state.my_order.items || []) nextMap[String(it.item_id)] = it.quantity;
+          for (const it of this.state.my_order.items || []) {
+            nextMap[String(it.item_id)] = it.quantity;
+            nextNs[String(it.item_id)] = it.without_sugar_qty || 0;
+          }
           this.isSkip = false;
         } else if (this.state.my_order?.is_skip) {
           this.isSkip = true;
@@ -139,6 +152,14 @@ document.addEventListener('alpine:init', () => {
           this.isSkip = false;
         }
         this.selectedItems = nextMap;
+        this.selectedNoSugar = nextNs;
+      },
+      buildItemsPayload(itemsMap, nsMap) {
+        return Object.entries(itemsMap).map(([item_id, quantity]) => ({
+          item_id,
+          quantity,
+          without_sugar_qty: Math.max(0, Math.min(quantity, (nsMap && nsMap[item_id]) || 0)),
+        }));
       },
       runSpinner(sp) {
         this.spinner = sp;
@@ -166,14 +187,19 @@ document.addEventListener('alpine:init', () => {
           requestAnimationFrame(tick);
         });
       },
-      async saveVote(payload, prevItems, prevSkip) {
+      async saveVote(payload, prevItems, prevNoSugar, prevSkip) {
         const nextSkip = payload.choice === 'skip';
         const nextMap = {};
+        const nextNs = {};
         if (!nextSkip && payload.items) {
-          for (const it of payload.items) nextMap[String(it.item_id)] = it.quantity;
+          for (const it of payload.items) {
+            nextMap[String(it.item_id)] = it.quantity;
+            nextNs[String(it.item_id)] = Math.max(0, Math.min(it.quantity, it.without_sugar_qty || 0));
+          }
         }
         this.isSkip = nextSkip;
         this.selectedItems = nextMap;
+        this.selectedNoSugar = nextNs;
 
         try {
           const res = await apiFetch(`/api/v1/groups/${this.code}/polls/${this.poll.id}/vote/`, {
@@ -186,7 +212,7 @@ document.addEventListener('alpine:init', () => {
           setTimeout(() => (this.savedFlash = false), 1800);
 
           if (prevItems !== undefined) {
-            const prevList = Object.entries(prevItems).map(([item_id, quantity]) => ({ item_id, quantity }));
+            const prevList = this.buildItemsPayload(prevItems, prevNoSugar);
             pushToast('Vote saved', 'success', {
               actionLabel: 'Undo',
               onAction: () => this.saveVote(prevSkip ? { choice: 'skip' } : { items: prevList }),
@@ -196,6 +222,7 @@ document.addEventListener('alpine:init', () => {
           }
         } catch (e) {
           this.selectedItems = prevItems || {};
+          this.selectedNoSugar = prevNoSugar || {};
           this.isSkip = Boolean(prevSkip);
           pushToast(e instanceof ApiError ? e.message : "Couldn't save, check your connection and try again", 'error');
         }
@@ -203,33 +230,74 @@ document.addEventListener('alpine:init', () => {
       tapItem(itemId) {
         const key = String(itemId);
         const prevItems = { ...this.selectedItems };
+        const prevNs = { ...this.selectedNoSugar };
         const prevSkip = this.isSkip;
         const nextMap = { ...this.selectedItems };
-        if (nextMap[key]) delete nextMap[key];
-        else nextMap[key] = 1;
-        const items = Object.entries(nextMap).map(([item_id, quantity]) => ({ item_id, quantity }));
-        this.saveVote({ items }, prevItems, prevSkip);
+        const nextNs = { ...this.selectedNoSugar };
+        if (nextMap[key]) {
+          delete nextMap[key];
+          delete nextNs[key];
+        } else {
+          nextMap[key] = 1;
+          nextNs[key] = 0;
+        }
+        this.saveVote({ items: this.buildItemsPayload(nextMap, nextNs) }, prevItems, prevNs, prevSkip);
       },
       stepQty(itemId, delta) {
         const key = String(itemId);
         const prevItems = { ...this.selectedItems };
+        const prevNs = { ...this.selectedNoSugar };
         const prevSkip = this.isSkip;
         const cur = prevItems[key] || 1;
         const next = cur + delta;
         const nextMap = { ...prevItems };
-        if (next <= 0) delete nextMap[key];
-        else nextMap[key] = Math.min(5, next);
-        const items = Object.entries(nextMap).map(([item_id, quantity]) => ({ item_id, quantity }));
-        this.saveVote({ items }, prevItems, prevSkip);
+        const nextNs = { ...prevNs };
+        if (next <= 0) {
+          delete nextMap[key];
+          delete nextNs[key];
+        } else {
+          const clamped = Math.min(5, next);
+          nextMap[key] = clamped;
+          nextNs[key] = Math.min(clamped, nextNs[key] || 0);
+        }
+        this.saveVote({ items: this.buildItemsPayload(nextMap, nextNs) }, prevItems, prevNs, prevSkip);
+      },
+      setSugar(itemId, withoutSugar) {
+        const key = String(itemId);
+        const qty = this.selectedItems[key] || 1;
+        const prevItems = { ...this.selectedItems };
+        const prevNs = { ...this.selectedNoSugar };
+        const prevSkip = this.isSkip;
+        const nextNs = { ...prevNs, [key]: withoutSugar ? qty : 0 };
+        this.saveVote({ items: this.buildItemsPayload(prevItems, nextNs) }, prevItems, prevNs, prevSkip);
+      },
+      stepNoSugar(itemId, delta) {
+        const key = String(itemId);
+        const qty = this.selectedItems[key] || 1;
+        const prevItems = { ...this.selectedItems };
+        const prevNs = { ...this.selectedNoSugar };
+        const prevSkip = this.isSkip;
+        const nextVal = Math.max(0, Math.min(qty, (prevNs[key] || 0) + delta));
+        const nextNs = { ...prevNs, [key]: nextVal };
+        this.saveVote({ items: this.buildItemsPayload(prevItems, nextNs) }, prevItems, prevNs, prevSkip);
       },
       useYesterday() {
         const lo = this.state.last_order;
         if (!lo) return;
-        const items = lo.items?.length ? lo.items : [{ item_id: lo.item_id, quantity: lo.quantity }];
-        this.saveVote({ items }, { ...this.selectedItems }, this.isSkip);
+        const items = lo.items?.length
+          ? lo.items
+          : [{ item_id: lo.item_id, quantity: lo.quantity, without_sugar_qty: 0 }];
+        this.saveVote({ items }, { ...this.selectedItems }, { ...this.selectedNoSugar }, this.isSkip);
       },
       skipToday() {
-        this.saveVote({ choice: 'skip' }, { ...this.selectedItems }, this.isSkip);
+        this.saveVote({ choice: 'skip' }, { ...this.selectedItems }, { ...this.selectedNoSugar }, this.isSkip);
+      },
+      async copyOrderSummary() {
+        if (!this.orderSummary?.copy_text) return;
+        await copyText(this.orderSummary.copy_text);
+        this.copiedSummary = true;
+        pushToast('Order summary copied', 'success');
+        setTimeout(() => (this.copiedSummary = false), 2000);
       },
       async copyInviteLink() {
         await copyText(this.inviteUrl);
@@ -291,15 +359,21 @@ document.addEventListener('alpine:init', () => {
         if (ok) await this.adminPost(`/api/v1/groups/${this.code}/polls/${this.poll.id}/skip/`);
       },
       async repickPayer() {
+        const payerName = this.state.poll_state?.payer_pick?.name || 'payer';
+        const isOffline = this.repickMode === 'paid_offline';
         const ok = await openConfirm({
-          title: 'Re-pick today’s payer?',
-          description: 'This updates who pays for today and logs the change.',
-          confirmLabel: 'Re-pick payer',
+          title: isOffline ? `Mark ${payerName} paid offline & re-pick?` : 'Re-pick today’s payer?',
+          description: isOffline
+            ? `${payerName} stays in today's bill split, is marked as already paid in this round, and a different payer will be picked.`
+            : 'This updates who pays for today and logs the change.',
+          confirmLabel: isOffline ? 'Mark paid & re-pick' : 'Re-pick payer',
         });
         if (ok) {
           await this.adminPost(`/api/v1/groups/${this.code}/polls/${this.poll.id}/repick/`, {
             mode: this.repickMode,
             member_id: this.repickMemberId || null,
+            manual_member_id: this.repickMemberId || null,
+            offline_date: isOffline ? this.repickOfflineDate || null : null,
             reason: this.repickReason,
           });
         }

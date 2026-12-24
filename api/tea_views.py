@@ -53,7 +53,14 @@ from tea.poll_service import (
     make_upi_link_and_qr,
     notify_poll_opened,
 )
-from tea.rotation import get_or_create_active_cycle, pick_payer_for_poll, repick_payer
+from tea.rotation import (
+    get_or_create_active_cycle,
+    mark_member_paid_offline,
+    pick_payer_for_poll,
+    repick_payer,
+    reset_rotation,
+    unmark_member_paid_offline,
+)
 from .idempotency import idempotent_endpoint
 from .permissions import IsGroupAdmin, IsGroupMember
 
@@ -393,7 +400,10 @@ def group_today_api(request, code: str):
             "my_order": (
                 {
                     "is_skip": my_vote.is_skip,
-                    "items": [{"item_id": str(it.id), "quantity": q} for it, q in my_vote.get_order_items()],
+                    "items": [
+                        {"item_id": str(it.id), "quantity": q, "without_sugar_qty": ns}
+                        for it, q, ns in my_vote.get_order_entries()
+                    ],
                 }
                 if my_vote
                 else None
@@ -402,15 +412,31 @@ def group_today_api(request, code: str):
                 {
                     "item_id": str(last_order.item_id),
                     "item_name": (
-                        ", ".join(f"{it.name} × {q}" for it, q in last_order.get_order_items())
+                        ", ".join(
+                            f"{it.name} × {q}"
+                            + (
+                                " (no sugar)"
+                                if it.category in (Item.Category.TEA, Item.Category.COFFEE) and ns >= q
+                                else (
+                                    f" ({ns} no sugar)"
+                                    if it.category in (Item.Category.TEA, Item.Category.COFFEE) and ns > 0
+                                    else ""
+                                )
+                            )
+                            for it, q, ns in last_order.get_order_entries()
+                        )
                         or last_order.item.name
                     ),
                     "quantity": last_order.quantity,
-                    "items": [{"item_id": str(it.id), "quantity": q} for it, q in last_order.get_order_items()],
+                    "items": [
+                        {"item_id": str(it.id), "quantity": q, "without_sugar_qty": ns}
+                        for it, q, ns in last_order.get_order_entries()
+                    ],
                 }
                 if last_order and last_order.item
                 else None
             ),
+            "default_offline_date": (today - timedelta(days=1)).isoformat(),
             "bill": bill_data,
             "active_members": [{"id": m.id, "name": m.display_name} for m in active_members_qs],
         }
@@ -441,42 +467,52 @@ def cast_vote_api(request, code: str, poll_id: int):
             Vote.objects.filter(poll=poll, member=membership).delete()
         else:
             valid_ids = {it["id"] for it in get_effective_items_for_poll(poll)}
-            parsed: list[tuple[Item, int]] = []
+            parsed: list[tuple[Item, int, int]] = []
             seen_ids: set[int] = set()
             for entry in items_payload:
                 try:
                     iid = int(entry.get("item_id"))
                     q = max(1, min(5, int(entry.get("quantity", 1))))
+                    raw_ns = entry.get("without_sugar_qty", 0)
+                    ns = max(0, min(q, int(raw_ns or 0)))
                 except (TypeError, ValueError, AttributeError):
                     return Response({"code": "validation_error", "detail": "Invalid item or quantity.", "fields": {}}, status=400)
                 if iid not in valid_ids:
                     return Response({"code": "invalid_item", "detail": "Item is not available in this poll.", "fields": {}}, status=400)
                 if iid not in seen_ids:
                     seen_ids.add(iid)
-                    parsed.append((Item.objects.get(id=iid), q))
-            first_item, first_qty = parsed[0]
+                    it_obj = Item.objects.get(id=iid)
+                    if it_obj.category not in (Item.Category.TEA, Item.Category.COFFEE):
+                        ns = 0
+                    parsed.append((it_obj, q, ns))
+            first_item, first_qty, _ = parsed[0]
             vote, _ = Vote.objects.update_or_create(
                 poll=poll,
                 member=membership,
                 defaults={"item": first_item, "quantity": first_qty, "is_skip": False},
             )
             vote.vote_items.all().delete()
-            VoteItem.objects.bulk_create([VoteItem(vote=vote, item=it, quantity=q) for it, q in parsed])
+            VoteItem.objects.bulk_create(
+                [VoteItem(vote=vote, item=it, quantity=q, without_sugar_qty=ns) for it, q, ns in parsed]
+            )
     else:
         try:
             item_id = int(choice)
             qty = max(1, min(5, int(request.data.get("quantity", 1))))
+            ns = max(0, min(qty, int(request.data.get("without_sugar_qty", 0) or 0)))
         except (TypeError, ValueError):
             return Response({"code": "validation_error", "detail": "Invalid item or quantity.", "fields": {}}, status=400)
         valid_ids = {it["id"] for it in get_effective_items_for_poll(poll)}
         if item_id not in valid_ids:
             return Response({"code": "invalid_item", "detail": "Item is not available in this poll.", "fields": {}}, status=400)
         item = Item.objects.get(id=item_id)
+        if item.category not in (Item.Category.TEA, Item.Category.COFFEE):
+            ns = 0
         vote, _ = Vote.objects.update_or_create(
             poll=poll, member=membership, defaults={"item": item, "quantity": qty, "is_skip": False}
         )
         vote.vote_items.all().delete()
-        VoteItem.objects.create(vote=vote, item=item, quantity=qty)
+        VoteItem.objects.create(vote=vote, item=item, quantity=qty, without_sugar_qty=ns)
 
     _broadcast_poll(poll)
     return Response({"poll_state": build_poll_state(poll)})
@@ -589,9 +625,17 @@ def poll_repick_api(request, code: str, poll_id: int):
     poll = get_object_or_404(Poll, id=poll_id, group=group, status=Poll.Status.CLOSED)
     mode = request.data.get("mode", "mark_absent")
     reason = sanitize_text(request.data.get("reason", ""), max_length=200)
+    raw_offline_date = (request.data.get("offline_date") or "").strip()
+    offline_date = None
+    if raw_offline_date:
+        try:
+            offline_date = date.fromisoformat(raw_offline_date)
+        except ValueError:
+            return Response({"code": "validation_error", "detail": "Invalid date format.", "fields": {"offline_date": ["Use YYYY-MM-DD."]}}, status=400)
     try:
         if mode == "manual":
-            target = get_object_or_404(Membership, id=int(request.data.get("manual_member_id", 0)), group=group, active=True)
+            raw_mid = request.data.get("manual_member_id") or request.data.get("member_id") or 0
+            target = get_object_or_404(Membership, id=int(raw_mid), group=group, active=True)
             bill = Bill.objects.filter(poll=poll).first()
             if bill and bill.is_locked:
                 raise ValueError("Cannot change payer after a payment is confirmed.")
@@ -603,7 +647,7 @@ def poll_repick_api(request, code: str, poll_id: int):
                 generate_bill_for_poll(poll)
             AuditLog.objects.create(group=group, actor=request.user, action="manual_payer", detail=f"Payer={target.display_name}, reason={reason}")
         else:
-            pick = repick_payer(poll, mode=mode, actor=request.user, reason=reason)
+            pick = repick_payer(poll, mode=mode, actor=request.user, reason=reason, offline_date=offline_date)
         if pick:
             _broadcast_poll(poll, pick=pick)
         return Response({"poll_state": build_poll_state(poll)})
@@ -979,14 +1023,33 @@ def fairness_api(request, code: str):
     if request.method == "POST":
         if not membership.is_owner:
             return Response({"code": "forbidden", "detail": "Only the group admin can do this", "fields": {}}, status=403)
-        target = get_object_or_404(Membership, id=int(request.data.get("member_id")), group=group)
-        target.catchup_turns = max(0, int(request.data.get("catchup_turns", 0)))
-        target.priority_flag = bool(request.data.get("priority_flag"))
-        target.priority_flag_at = timezone.now() if target.priority_flag else None
-        target.save(update_fields=["catchup_turns", "priority_flag", "priority_flag_at"])
-        cycle = get_or_create_active_cycle(group)
-        CycleMember.objects.filter(cycle=cycle, member=target).update(excused=bool(request.data.get("excused")))
-        AuditLog.objects.create(group=group, actor=request.user, action="edit_fairness_flags", detail=target.display_name)
+        action = request.data.get("action", "update_flags")
+        if action == "reset_rotation":
+            reason = sanitize_text(request.data.get("reason", ""), max_length=200)
+            reset_rotation(group, actor=request.user, reason=reason)
+        elif action == "mark_paid_offline":
+            target = get_object_or_404(Membership, id=int(request.data.get("member_id", 0)), group=group, active=True)
+            raw_date = (request.data.get("offline_date") or "").strip()
+            off_date = None
+            if raw_date:
+                try:
+                    off_date = date.fromisoformat(raw_date)
+                except ValueError:
+                    return Response({"code": "validation_error", "detail": "Invalid date format.", "fields": {"offline_date": ["Use YYYY-MM-DD."]}}, status=400)
+            note = sanitize_text(request.data.get("note", ""), max_length=120)
+            mark_member_paid_offline(group, target, offline_date=off_date, note=note, actor=request.user)
+        elif action == "unmark_paid_offline":
+            target = get_object_or_404(Membership, id=int(request.data.get("member_id", 0)), group=group, active=True)
+            unmark_member_paid_offline(group, target, actor=request.user)
+        else:
+            target = get_object_or_404(Membership, id=int(request.data.get("member_id")), group=group)
+            target.catchup_turns = max(0, int(request.data.get("catchup_turns", 0)))
+            target.priority_flag = bool(request.data.get("priority_flag"))
+            target.priority_flag_at = timezone.now() if target.priority_flag else None
+            target.save(update_fields=["catchup_turns", "priority_flag", "priority_flag_at"])
+            cycle = get_or_create_active_cycle(group)
+            CycleMember.objects.filter(cycle=cycle, member=target).update(excused=bool(request.data.get("excused")))
+            AuditLog.objects.create(group=group, actor=request.user, action="edit_fairness_flags", detail=target.display_name)
 
     cycle = get_or_create_active_cycle(group)
     entries = cycle.cycle_members.select_related("member__user__profile", "paid_poll").filter(member__active=True)
@@ -997,6 +1060,10 @@ def fairness_api(request, code: str):
     )
     return Response(
         {
+            "code": group.code,
+            "is_owner": membership.is_owner,
+            "rotation_reset_at": group.rotation_reset_at.isoformat() if group.rotation_reset_at else None,
+            "default_offline_date": (timezone.localdate() - timedelta(days=1)).isoformat(),
             "cycle_number": cycle.number,
             "entries": [
                 {
@@ -1004,8 +1071,15 @@ def fairness_api(request, code: str):
                     "name": cm.member.display_name,
                     "is_admin": cm.member.is_owner,
                     **(cm.member.user.profile.get_avatar_payload() if hasattr(cm.member.user, "profile") else {}),
-                    "paid": cm.paid_poll is not None,
-                    "paid_date": cm.paid_poll.date.isoformat() if cm.paid_poll else None,
+                    "paid": cm.has_paid,
+                    "paid_date": (
+                        cm.paid_poll.date.isoformat()
+                        if cm.paid_poll
+                        else (cm.paid_offline_date.isoformat() if cm.paid_offline and cm.paid_offline_date else None)
+                    ),
+                    "paid_offline": cm.paid_offline,
+                    "paid_offline_date": cm.paid_offline_date.isoformat() if cm.paid_offline_date else None,
+                    "paid_offline_note": cm.paid_offline_note,
                     "excused": cm.excused,
                     "catchup_turns": cm.member.catchup_turns,
                     "priority_flag": cm.member.priority_flag,
@@ -1193,12 +1267,16 @@ def group_settings_api(request, code: str):
                 t.left_at = timezone.now()
                 t.save(update_fields=["active", "left_at"])
                 AuditLog.objects.create(group=group, actor=request.user, action="member_removed", detail=f"member={t.id}")
+        elif action == "reset_rotation":
+            reason = sanitize_text(request.data.get("reason", ""), max_length=200)
+            reset_rotation(group, actor=request.user, reason=reason)
 
     from accounts.services import get_or_create_profile
     resp_data = {
         "code": group.code,
         "name": group.name,
         "is_owner": membership.is_owner,
+        "rotation_reset_at": group.rotation_reset_at.isoformat() if group.rotation_reset_at else None,
         **group.get_image_payload(),
         "invite_enabled": group.invite_enabled,
         "members": [
