@@ -91,6 +91,8 @@ document.addEventListener('alpine:init', () => {
       deleteOpen: false,
       deleteForm: { reason: '', notify: false, confirmText: '' },
       deletedPolls: [],
+      customForm: { name: '', quantity: 1, price: '' },
+      customBusy: false,
       _closeWs: null,
       init() {
         this._closeWs = connectGroupWs(this.code, {
@@ -116,6 +118,7 @@ document.addEventListener('alpine:init', () => {
       get votedCount() { return this.state.poll_state?.voted_count || 0; },
       get totalMembers() { return this.state.poll_state?.total_members || 0; },
       get orderSummary() { return this.state.poll_state?.order_summary || { total_people: 0, total_items: 0, items: [], copy_text: '' }; },
+      get myCustomItems() { return this.state.my_custom_items || []; },
       get adminLabel() { return this.state.admin_names?.[0] || 'your group admin'; },
       get inviteCode() { return this.state.group?.invite_code || this.code; },
       get inviteUrl() { return `${window.location.origin}/?join=${this.inviteCode}`; },
@@ -559,6 +562,43 @@ document.addEventListener('alpine:init', () => {
           pushToast('Payment updated!', 'success');
         } catch (e) {
           pushToast(e instanceof ApiError ? e.message : "Couldn't update payment", 'error');
+        }
+      },
+      async addCustomItem() {
+        const name = (this.customForm.name || '').trim();
+        if (!name || !this.poll) return;
+        this.customBusy = true;
+        try {
+          const res = await apiFetch(`/api/v1/groups/${this.code}/polls/${this.poll.id}/custom-items/`, {
+            method: 'POST',
+            body: JSON.stringify({
+              name,
+              quantity: Number(this.customForm.quantity) || 1,
+              price: this.customForm.price === '' ? null : this.customForm.price,
+            }),
+          });
+          this.state.poll_state = res.poll_state;
+          this.state.my_custom_items = [...(this.state.my_custom_items || []), res.item];
+          this.isSkip = false;
+          this.customForm = { name: '', quantity: 1, price: '' };
+          pushToast('Extra item added!', 'success');
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : 'Could not add item', 'error');
+        } finally {
+          this.customBusy = false;
+        }
+      },
+      async removeCustomItem(itemId) {
+        if (!this.poll) return;
+        try {
+          const res = await apiFetch(`/api/v1/groups/${this.code}/polls/${this.poll.id}/custom-items/${itemId}/`, {
+            method: 'DELETE',
+          });
+          this.state.poll_state = res.poll_state;
+          this.state.my_custom_items = (this.state.my_custom_items || []).filter((i) => i.id !== itemId);
+          pushToast('Extra item removed', 'success');
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : 'Could not remove item', 'error');
         }
       },
     };

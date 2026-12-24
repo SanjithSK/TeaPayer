@@ -1,5 +1,5 @@
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -17,7 +17,8 @@ from accounts.services import get_or_create_profile
 from core.email_service import queue_email
 from core.images import delete_media_file, process_and_save_square_image
 from core.utils import is_rate_limited, sanitize_text
-from tea.models import AuditLog, Bill, BillLine, BillLineEvent, Membership, Payment
+from tea.billing import recalculate_bill_for_member
+from tea.models import AuditLog, Bill, BillLine, BillLineEvent, CustomOrderItem, Membership, Payment
 from tea.poll_service import make_upi_link_and_qr
 from .idempotency import idempotent_endpoint
 from .permissions import IsGroupMember, IsGroupOwner
@@ -49,7 +50,13 @@ def _member_avatar(member: Membership) -> dict:
     return prof.get_avatar_payload()
 
 
-def _serialize_bill_line(ln: BillLine, viewer_member_id: int, is_payer: bool, is_owner: bool) -> dict:
+def _serialize_bill_line(
+    ln: BillLine,
+    viewer_member_id: int,
+    is_payer: bool,
+    is_owner: bool,
+    custom_items: list[CustomOrderItem] | None = None,
+) -> dict:
     pay = getattr(ln, "payment", None)
     status = pay.status if pay else Payment.Status.PENDING
     if status == Payment.Status.MARKED_PAID:
@@ -61,17 +68,34 @@ def _serialize_bill_line(ln: BillLine, viewer_member_id: int, is_payer: bool, is
             can_undo = True
         elif is_payer and pay and pay.confirmed_at and (now - pay.confirmed_at) <= timedelta(minutes=15):
             can_undo = True
+    is_me = ln.member_id == viewer_member_id
+    can_edit_custom = bool(
+        is_payer
+        or is_owner
+        or (is_me and status != Payment.Status.CONFIRMED)
+    )
     av = _member_avatar(ln.member)
     return {
         "id": ln.id,
         "payment_id": pay.id if pay else None,
         "member_id": ln.member_id,
         "member_name": ln.member.display_name,
-        "is_you": ln.member_id == viewer_member_id,
+        "is_you": is_me,
         "is_payer": ln.member_id == ln.bill.payer_id,
         "item_name": ln.item_name_snapshot,
         "quantity": ln.quantity,
         "amount": str(ln.amount),
+        "has_unpriced_items": bool(ln.has_unpriced_items),
+        "can_edit_custom": can_edit_custom,
+        "custom_items": [
+            {
+                "id": ci.id,
+                "name": ci.name,
+                "quantity": ci.quantity,
+                "unit_price": str(ci.unit_price) if ci.unit_price is not None else None,
+            }
+            for ci in (custom_items or [])
+        ],
         "status": status,
         "method": pay.method if pay else "",
         "payer_note": pay.payer_note if pay else "",
@@ -91,7 +115,14 @@ def _build_split_payload(bill: Bill, viewer_membership: Membership) -> dict:
     is_payer = bill.payer_id == viewer_membership.id
     is_owner = viewer_membership.is_owner
 
-    serialized_lines = [_serialize_bill_line(ln, viewer_membership.id, is_payer, is_owner) for ln in lines]
+    custom_by_member: dict[int, list[CustomOrderItem]] = {}
+    for ci in CustomOrderItem.objects.filter(poll=bill.poll).order_by("created_at", "id"):
+        custom_by_member.setdefault(ci.member_id, []).append(ci)
+
+    serialized_lines = [
+        _serialize_bill_line(ln, viewer_membership.id, is_payer, is_owner, custom_by_member.get(ln.member_id, []))
+        for ln in lines
+    ]
     settled_count = sum(1 for ln in serialized_lines if ln["status"] == Payment.Status.CONFIRMED)
     my_line = next((ln for ln in lines if ln.member_id == viewer_membership.id), None)
 
@@ -142,7 +173,13 @@ def _build_split_payload(bill: Bill, viewer_membership: Membership) -> dict:
         },
         "is_payer": is_payer,
         "is_owner": is_owner,
-        "my_line": _serialize_bill_line(my_line, viewer_membership.id, is_payer, is_owner) if my_line else None,
+        "my_line": (
+            _serialize_bill_line(
+                my_line, viewer_membership.id, is_payer, is_owner, custom_by_member.get(my_line.member_id, [])
+            )
+            if my_line
+            else None
+        ),
         "upi_url": upi_url,
         "upi_qr_svg": upi_qr_svg,
         "lines": serialized_lines,
@@ -490,3 +527,130 @@ def group_dues_v2_api(request, code: str):
             "owed_to_you": owed_to_you_rows,
         }
     )
+
+
+def _parse_optional_price(raw_val) -> tuple[Decimal | None, bool]:
+    if raw_val is None or str(raw_val).strip() == "":
+        return None, True
+    try:
+        p = Decimal(str(raw_val).strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return None, False
+    if p <= 0 or p > Decimal("10000") or p.as_tuple().exponent < -2:
+        return None, False
+    return p.quantize(Decimal("0.01")), True
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def bill_custom_item_create_api(request, bill_id: int):
+    """Any active group member can add a one-time extra item to a closed bill/split (price optional)."""
+    bill = Bill.objects.select_related("group", "poll").filter(id=bill_id, poll__deleted_at__isnull=True).first()
+    if not bill:
+        raise Http404()
+    membership = Membership.objects.filter(group=bill.group, user=request.user, active=True).select_related("user__profile").first()
+    if not membership:
+        raise Http404()
+
+    name = sanitize_text(request.data.get("name", ""), max_length=80)
+    if not name:
+        return Response({"code": "validation_error", "detail": "Enter an item name.", "fields": {"name": ["Required."]}}, status=400)
+    try:
+        qty = max(1, min(5, int(request.data.get("quantity", 1) or 1)))
+    except (TypeError, ValueError):
+        return Response({"code": "validation_error", "detail": "Quantity must be between 1 and 5.", "fields": {}}, status=400)
+
+    unit_price, ok = _parse_optional_price(request.data.get("price"))
+    if not ok:
+        return Response({"code": "validation_error", "detail": "Enter a valid price between Rs.0.01 and Rs.10000, or leave blank.", "fields": {}}, status=400)
+
+    with transaction.atomic():
+        ci = CustomOrderItem.objects.create(
+            poll=bill.poll,
+            member=membership,
+            name=name,
+            quantity=qty,
+            unit_price=unit_price,
+        )
+        line = recalculate_bill_for_member(bill, membership)
+        if line:
+            p_txt = f"Rs.{unit_price}" if unit_price is not None else "price TBD"
+            BillLineEvent.objects.create(
+                bill_line=line,
+                event_type="adjusted",
+                actor=request.user,
+                note=f"Added {ci.name} × {ci.quantity} ({p_txt})",
+            )
+
+    _broadcast_split(bill, event_type="bill.adjusted")
+    return Response(_build_split_payload(bill, membership), status=201)
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([IsAuthenticated])
+def bill_custom_item_detail_api(request, bill_id: int, item_id: int):
+    """
+    Update price/name/qty or delete a custom item on a closed split.
+    Allowed for: payer, group admin, or the owning member (until their line is confirmed paid).
+    """
+    bill = Bill.objects.select_related("group", "poll").filter(id=bill_id, poll__deleted_at__isnull=True).first()
+    if not bill:
+        raise Http404()
+    membership = Membership.objects.filter(group=bill.group, user=request.user, active=True).select_related("user__profile").first()
+    if not membership:
+        raise Http404()
+
+    ci = get_object_or_404(CustomOrderItem, id=item_id, poll=bill.poll)
+    is_payer = bill.payer_id == membership.id
+    is_owner = membership.is_owner
+    owner_line = BillLine.objects.select_related("payment").filter(bill=bill, member_id=ci.member_id).first()
+    is_confirmed = bool(owner_line and hasattr(owner_line, "payment") and owner_line.payment.status == Payment.Status.CONFIRMED)
+
+    if not (is_payer or is_owner or (ci.member_id == membership.id and not is_confirmed)):
+        return Response(
+            {"code": "forbidden", "detail": "Only the payer, group admin, or the member (before paid) can update this item.", "fields": {}},
+            status=403,
+        )
+
+    with transaction.atomic():
+        target_member = ci.member
+        if request.method == "DELETE":
+            deleted_label = f"{ci.name} × {ci.quantity}"
+            ci.delete()
+            line = recalculate_bill_for_member(bill, target_member)
+            if line:
+                BillLineEvent.objects.create(
+                    bill_line=line,
+                    event_type="adjusted",
+                    actor=request.user,
+                    note=f"Removed {deleted_label}",
+                )
+        else:
+            if "name" in request.data:
+                name = sanitize_text(request.data.get("name", ""), max_length=80)
+                if not name:
+                    return Response({"code": "validation_error", "detail": "Enter an item name.", "fields": {}}, status=400)
+                ci.name = name
+            if "quantity" in request.data:
+                try:
+                    ci.quantity = max(1, min(5, int(request.data.get("quantity", ci.quantity))))
+                except (TypeError, ValueError):
+                    return Response({"code": "validation_error", "detail": "Quantity must be between 1 and 5.", "fields": {}}, status=400)
+            if "price" in request.data:
+                unit_price, ok = _parse_optional_price(request.data.get("price"))
+                if not ok:
+                    return Response({"code": "validation_error", "detail": "Enter a valid price between Rs.0.01 and Rs.10000, or leave blank.", "fields": {}}, status=400)
+                ci.unit_price = unit_price
+            ci.save()
+            line = recalculate_bill_for_member(bill, target_member)
+            if line:
+                p_txt = f"Rs.{ci.unit_price}" if ci.unit_price is not None else "price TBD"
+                BillLineEvent.objects.create(
+                    bill_line=line,
+                    event_type="adjusted",
+                    actor=request.user,
+                    note=f"Updated {ci.name} × {ci.quantity} ({p_txt})",
+                )
+
+    _broadcast_split(bill, event_type="bill.adjusted")
+    return Response(_build_split_payload(bill, membership))

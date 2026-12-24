@@ -412,6 +412,24 @@ class VoteItem(models.Model):
         unique_together = ("vote", "item")
 
 
+class CustomOrderItem(models.Model):
+    """One-time off-menu item typed by a member for a specific poll (price optional until updated)."""
+    poll = models.ForeignKey(Poll, on_delete=models.CASCADE, related_name="custom_items")
+    member = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="custom_order_items")
+    name = models.CharField(max_length=80)
+    quantity = models.PositiveSmallIntegerField(default=1)
+    unit_price = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+    def __str__(self) -> str:
+        price_str = f"Rs.{self.unit_price}" if self.unit_price is not None else "price TBD"
+        return f"{self.name} × {self.quantity} ({price_str})"
+
+
 class RotationCycle(models.Model):
     group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name="cycles")
     schedule = models.ForeignKey(
@@ -482,11 +500,12 @@ class Bill(models.Model):
 class BillLine(models.Model):
     bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="lines")
     member = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="bill_lines")
-    item_name_snapshot = models.CharField(max_length=80)
+    item_name_snapshot = models.CharField(max_length=120)
     unit_price_snapshot = models.DecimalField(max_digits=8, decimal_places=2)
     quantity = models.PositiveSmallIntegerField()
     share_of_extras = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("0.00"))
     amount = models.DecimalField(max_digits=10, decimal_places=2)
+    has_unpriced_items = models.BooleanField(default=False)
 
     class Meta:
         unique_together = ("bill", "member")

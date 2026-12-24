@@ -119,7 +119,16 @@ def pick_payer_for_poll(
             .select_related("member__user__profile")
             .order_by("member_id")
         )
-        candidates = [v.member for v in order_votes]
+        custom_members = list(
+            poll.custom_items.filter(member__active=True)
+            .select_related("member__user__profile")
+            .order_by("member_id")
+        )
+        candidate_map: dict[int, Membership] = {v.member_id: v.member for v in order_votes}
+        for ci in custom_members:
+            candidate_map.setdefault(ci.member_id, ci.member)
+        all_order_member_ids = sorted(candidate_map.keys())
+        candidates = [candidate_map[mid] for mid in all_order_member_ids]
         if exclude_member_ids:
             filtered = [m for m in candidates if m.id not in exclude_member_ids]
             if filtered:
@@ -147,7 +156,7 @@ def pick_payer_for_poll(
 
         # Mark everyone who ordered today as attended in the current cycle
         CycleMember.objects.filter(
-            cycle=cycle, member_id__in=[v.member_id for v in order_votes]
+            cycle=cycle, member_id__in=all_order_member_ids
         ).update(attended=True)
 
         if manual_member is not None:

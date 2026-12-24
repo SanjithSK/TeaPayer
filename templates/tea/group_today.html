@@ -229,6 +229,37 @@
         </section>
       </template>
 
+      <!-- Add extra (off-menu) item on open poll -->
+      <template x-if="poll.status === 'open'">
+        <section class="retro-card stack-sm" aria-label="Add extra item not on menu">
+          <div>
+            <h3 class="text-lg font-bold" style="margin:0">Not on the menu?</h3>
+            <p class="text-xs muted" style="margin:2px 0 0">Add a one-time extra item for this poll. Price is optional — you or the payer can update it later.</p>
+          </div>
+          <form @submit.prevent="addCustomItem()" class="stack-sm">
+            <input x-model="customForm.name" required maxlength="80" placeholder="Item name (e.g. Bun Maska)" aria-label="Extra item name" class="retro-input" />
+            <div class="row" style="flex-wrap:wrap">
+              <input x-model="customForm.price" type="number" step="0.5" min="0.5" max="10000" placeholder="Price Rs. (optional)" aria-label="Extra item price" class="retro-input" style="flex:1;min-width:130px" />
+              <input x-model.number="customForm.quantity" type="number" min="1" max="5" aria-label="Extra item quantity" class="retro-input" style="width:76px;text-align:center" />
+              <button type="submit" :disabled="customBusy" class="retro-btn retro-btn-teal retro-btn-sm">Add item</button>
+            </div>
+          </form>
+          <div x-show="myCustomItems.length > 0" class="stack-sm" style="border-top:1px solid var(--border-color);padding-top:8px">
+            <div class="text-xs font-bold muted">Your extra items</div>
+            <template x-for="ci in myCustomItems" :key="ci.id">
+              <div class="list-row">
+                <div>
+                  <span class="font-bold" x-text="ci.name + ' × ' + ci.quantity"></span>
+                  <span class="pill" :class="ci.unit_price ? '' : 'chip-pending'" style="margin-left:6px;font-size:0.75rem;padding:2px 8px"
+                        x-text="ci.unit_price ? ('Rs.' + ci.unit_price + ' each') : 'Price TBD'"></span>
+                </div>
+                <button type="button" class="retro-btn-link text-sm" style="color:var(--red)" @click="removeCustomItem(ci.id)">Remove</button>
+              </div>
+            </template>
+          </div>
+        </section>
+      </template>
+
       <!-- Payer & Bill (retro accent delight moment) -->
       <section class="retro-card hero-accent stack" x-show="state.poll_state?.payer_pick && !spinner" x-cloak>
         <div class="row-between">
@@ -525,5 +556,5 @@
 {% endblock %}
 
 {% block page_scripts %}
-<script type="module" src="{% static 'js/pages/poll.js' %}?v=20261224-1"></script>
+<script type="module" src="{% static 'js/pages/poll.js' %}?v=20261224-2"></script>
 {% endblock %}

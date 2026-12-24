@@ -248,12 +248,18 @@ def _format_order_entry_label(item: Item, qty: int, without_sugar_qty: int) -> s
     return f"{item.name} × {qty} ({without_sugar_qty} no sugar)"
 
 
-def build_order_summary(poll: Poll, active_member_ids: set[int], votes_by_member: dict[int, Vote]) -> dict[str, Any]:
+def build_order_summary(
+    poll: Poll,
+    active_member_ids: set[int],
+    votes_by_member: dict[int, Vote],
+    custom_by_member: dict[int, list] | None = None,
+) -> dict[str, Any]:
     """
     Build a restaurant-friendly aggregated order summary (separate from billing/split), e.g.:
       Tea 3 (2 with sugar, 1 without sugar)
+    Includes one-time custom items typed by members.
     """
-    buckets: dict[int, dict[str, Any]] = {}
+    buckets: dict[str, dict[str, Any]] = {}
     people_ordering = 0
     total_items = 0
     cat_order = {
@@ -262,30 +268,32 @@ def build_order_summary(poll: Poll, active_member_ids: set[int], votes_by_member
         Item.Category.SNACKS: 2,
         Item.Category.OTHER: 3,
     }
+    custom_by_member = custom_by_member or {}
 
     for mid in active_member_ids:
         v = votes_by_member.get(mid)
-        if not v or v.is_skip:
-            continue
-        entries = v.get_order_entries()
-        if not entries:
+        entries = v.get_order_entries() if (v and not v.is_skip) else []
+        citems = custom_by_member.get(mid, [])
+        if not entries and not citems:
             continue
         people_ordering += 1
         for it, qty, ns_qty in entries:
             is_drink = it.category in (Item.Category.TEA, Item.Category.COFFEE)
-            b = buckets.get(it.id)
+            bkey = f"item:{it.id}"
+            b = buckets.get(bkey)
             if not b:
                 b = {
-                    "item_id": it.id,
+                    "item_id": bkey,
                     "name": it.name,
                     "category": it.category,
                     "shop_name": it.shop.name if it.shop_id else "",
                     "has_sugar_option": is_drink,
+                    "is_custom": False,
                     "total_qty": 0,
                     "with_sugar_qty": 0,
                     "without_sugar_qty": 0,
                 }
-                buckets[it.id] = b
+                buckets[bkey] = b
             b["total_qty"] += qty
             total_items += qty
             if is_drink:
@@ -293,9 +301,28 @@ def build_order_summary(poll: Poll, active_member_ids: set[int], votes_by_member
                 b["without_sugar_qty"] += clamped_ns
                 b["with_sugar_qty"] += qty - clamped_ns
 
+        for ci in citems:
+            bkey = f"custom:{ci.name.strip().lower()}"
+            b = buckets.get(bkey)
+            if not b:
+                b = {
+                    "item_id": bkey,
+                    "name": ci.name.strip(),
+                    "category": Item.Category.OTHER,
+                    "shop_name": "Extra item",
+                    "has_sugar_option": False,
+                    "is_custom": True,
+                    "total_qty": 0,
+                    "with_sugar_qty": 0,
+                    "without_sugar_qty": 0,
+                }
+                buckets[bkey] = b
+            b["total_qty"] += ci.quantity
+            total_items += ci.quantity
+
     summary_items = sorted(
         buckets.values(),
-        key=lambda x: (cat_order.get(x["category"], 9), x["name"].lower(), x["item_id"]),
+        key=lambda x: (cat_order.get(x["category"], 9), x["name"].lower(), str(x["item_id"])),
     )
 
     lines: list[str] = []
@@ -363,6 +390,9 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
         v.member_id: v
         for v in poll.votes.select_related("item__shop", "member__user__profile").prefetch_related("vote_items__item__shop")
     }
+    custom_by_member: dict[int, list] = {}
+    for ci in poll.custom_items.select_related("member").order_by("created_at", "id"):
+        custom_by_member.setdefault(ci.member_id, []).append(ci)
 
     items = get_effective_items_for_poll(poll)
     item_counts: dict[int, int] = {it["id"]: 0 for it in items}
@@ -371,20 +401,25 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
     voted_count = 0
     for m in members:
         v = votes_by_member.get(m.id)
-        if v:
+        citems = custom_by_member.get(m.id, [])
+        labels: list[str] = []
+        if v and not v.is_skip:
+            order_entries = v.get_order_entries()
+            for it, q, _ns in order_entries:
+                if it.id in item_counts:
+                    item_counts[it.id] += q
+            labels.extend(_format_order_entry_label(it, q, ns) for it, q, ns in order_entries)
+        for ci in citems:
+            p_txt = f"Rs.{ci.unit_price}" if ci.unit_price is not None else "price TBD"
+            labels.append(f"{ci.name} × {ci.quantity} ({p_txt})")
+
+        has_voted = (v is not None) or bool(citems)
+        if has_voted:
             voted_count += 1
-            if v.is_skip:
-                choice_label = "Not today"
+            if labels:
+                choice_label = ", ".join(labels)
             else:
-                order_entries = v.get_order_entries()
-                for it, q, _ns in order_entries:
-                    if it.id in item_counts:
-                        item_counts[it.id] += q
-                choice_label = (
-                    ", ".join(_format_order_entry_label(it, q, ns) for it, q, ns in order_entries)
-                    if order_entries
-                    else "Not today"
-                )
+                choice_label = "Not today"
         else:
             choice_label = "Pending"
         prof = getattr(m.user, "profile", None)
@@ -393,10 +428,19 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
             {
                 "id": m.id,
                 "name": m.display_name,
-                "has_voted": v is not None,
-                "is_skip": bool(v and v.is_skip),
+                "has_voted": has_voted,
+                "is_skip": bool(v and v.is_skip and not citems),
                 "choice": choice_label,
                 "is_admin": m.is_owner,
+                "custom_items": [
+                    {
+                        "id": ci.id,
+                        "name": ci.name,
+                        "quantity": ci.quantity,
+                        "unit_price": str(ci.unit_price) if ci.unit_price is not None else None,
+                    }
+                    for ci in citems
+                ],
                 **av,
             }
         )
@@ -408,6 +452,7 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
         poll,
         active_member_ids={m.id for m in members},
         votes_by_member=votes_by_member,
+        custom_by_member=custom_by_member,
     )
 
     pick_data = None

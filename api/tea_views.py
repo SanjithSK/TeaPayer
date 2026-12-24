@@ -26,6 +26,7 @@ from tea.models import (
     Bill,
     BillLine,
     CatalogSuggestion,
+    CustomOrderItem,
     CycleMember,
     Group,
     GroupHiddenItem,
@@ -366,6 +367,18 @@ def group_today_api(request, code: str):
     if membership.is_owner:
         group_payload["invite_code"] = group.invite_code
 
+    my_custom_items = []
+    if poll:
+        my_custom_items = [
+            {
+                "id": ci.id,
+                "name": ci.name,
+                "quantity": ci.quantity,
+                "unit_price": str(ci.unit_price) if ci.unit_price is not None else None,
+            }
+            for ci in CustomOrderItem.objects.filter(poll=poll, member=membership).order_by("created_at", "id")
+        ]
+
     from .poll_mgmt_views import _poll_delete_impact
     owner_extras = {}
     if membership.is_owner:
@@ -440,6 +453,7 @@ def group_today_api(request, code: str):
                 if my_vote
                 else None
             ),
+            "my_custom_items": my_custom_items,
             "last_order": (
                 {
                     "item_id": str(last_order.item_id),
@@ -566,6 +580,125 @@ def cast_vote_api(request, code: str, poll_id: int):
 
     _broadcast_poll(poll)
     return Response({"poll_state": build_poll_state(poll)})
+
+
+def _parse_optional_price(raw_val) -> tuple[Decimal | None, bool]:
+    """Return (price_or_none, is_valid). Empty/None is valid and means TBD."""
+    if raw_val is None or str(raw_val).strip() == "":
+        return None, True
+    try:
+        p = Decimal(str(raw_val).strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return None, False
+    if p <= 0 or p > Decimal("10000") or p.as_tuple().exponent < -2:
+        return None, False
+    return p.quantize(Decimal("0.01")), True
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def poll_custom_item_create_api(request, code: str, poll_id: int):
+    """Any group member can add a one-time off-menu item on an open poll (price optional)."""
+    group = request.tea_group
+    membership = request.tea_membership
+    poll = get_object_or_404(Poll, id=poll_id, group=group, deleted_at__isnull=True)
+    if poll.status != Poll.Status.OPEN:
+        return Response(
+            {"code": "poll_closed", "detail": "This poll is closed. Add extra items on the split page instead.", "fields": {}},
+            status=400,
+        )
+
+    name = sanitize_text(request.data.get("name", ""), max_length=80)
+    if not name:
+        return Response(
+            {"code": "validation_error", "detail": "Enter an item name.", "fields": {"name": ["Required."]}},
+            status=400,
+        )
+    try:
+        qty = max(1, min(5, int(request.data.get("quantity", 1) or 1)))
+    except (TypeError, ValueError):
+        return Response({"code": "validation_error", "detail": "Quantity must be between 1 and 5.", "fields": {}}, status=400)
+
+    unit_price, ok = _parse_optional_price(request.data.get("price"))
+    if not ok:
+        return Response(
+            {"code": "validation_error", "detail": "Enter a valid price between Rs.0.01 and Rs.10000, or leave blank.", "fields": {"price": ["Invalid price."]}},
+            status=400,
+        )
+
+    ci = CustomOrderItem.objects.create(
+        poll=poll,
+        member=membership,
+        name=name,
+        quantity=qty,
+        unit_price=unit_price,
+    )
+    # If member previously clicked "Not today", clear skip so they're counted as ordering
+    Vote.objects.filter(poll=poll, member=membership, is_skip=True).delete()
+
+    _broadcast_poll(poll)
+    return Response(
+        {
+            "item": {
+                "id": ci.id,
+                "name": ci.name,
+                "quantity": ci.quantity,
+                "unit_price": str(ci.unit_price) if ci.unit_price is not None else None,
+            },
+            "poll_state": build_poll_state(poll),
+        },
+        status=201,
+    )
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def poll_custom_item_detail_api(request, code: str, poll_id: int, item_id: int):
+    group = request.tea_group
+    membership = request.tea_membership
+    poll = get_object_or_404(Poll, id=poll_id, group=group, deleted_at__isnull=True)
+    if poll.status != Poll.Status.OPEN:
+        return Response(
+            {"code": "poll_closed", "detail": "This poll is closed. Edit extra items on the split page instead.", "fields": {}},
+            status=400,
+        )
+    ci = get_object_or_404(CustomOrderItem, id=item_id, poll=poll)
+    if ci.member_id != membership.id and not membership.is_owner:
+        return Response({"code": "forbidden", "detail": "You can only edit your own extra items.", "fields": {}}, status=403)
+
+    if request.method == "DELETE":
+        ci.delete()
+        _broadcast_poll(poll)
+        return Response({"poll_state": build_poll_state(poll)})
+
+    if "name" in request.data:
+        name = sanitize_text(request.data.get("name", ""), max_length=80)
+        if not name:
+            return Response({"code": "validation_error", "detail": "Enter an item name.", "fields": {}}, status=400)
+        ci.name = name
+    if "quantity" in request.data:
+        try:
+            ci.quantity = max(1, min(5, int(request.data.get("quantity", ci.quantity))))
+        except (TypeError, ValueError):
+            return Response({"code": "validation_error", "detail": "Quantity must be between 1 and 5.", "fields": {}}, status=400)
+    if "price" in request.data:
+        unit_price, ok = _parse_optional_price(request.data.get("price"))
+        if not ok:
+            return Response({"code": "validation_error", "detail": "Invalid price.", "fields": {}}, status=400)
+        ci.unit_price = unit_price
+    ci.save()
+    _broadcast_poll(poll)
+    return Response(
+        {
+            "item": {
+                "id": ci.id,
+                "name": ci.name,
+                "quantity": ci.quantity,
+                "unit_price": str(ci.unit_price) if ci.unit_price is not None else None,
+            },
+            "poll_state": build_poll_state(poll),
+        }
+    )
 
 
 @api_view(["POST"])
