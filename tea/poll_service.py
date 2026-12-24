@@ -463,10 +463,15 @@ def make_upi_link_and_qr(upi_id: str, payee_name: str, amount: Decimal, note: st
         f"upi://pay?pa={quote(upi_id)}&pn={quote(payee_name)}"
         f"&am={amount:.2f}&cu=INR&tn={quote(note)}"
     )
-    qr = segno.make(upi_url, error="m")
-    buf = io.BytesIO()
-    qr.svg(buf, scale=4, border=2, xmldecl=False)
-    return upi_url, buf.getvalue().decode("utf-8")
+    svg_str = ""
+    try:
+        qr = segno.make(upi_url, error="m")
+        buf = io.BytesIO()
+        qr.save(buf, kind="svg", scale=4, border=2, xmldecl=False)
+        svg_str = buf.getvalue().decode("utf-8")
+    except Exception:
+        svg_str = ""
+    return upi_url, svg_str
 
 
 def compute_group_ledger(group: Group) -> list[dict[str, Any]]:

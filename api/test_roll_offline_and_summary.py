@@ -314,3 +314,40 @@ def test_manual_poll_single_and_multiselect_shops(trio_env):
     assert avail[shop_b.id]["item_count"] == 1
     assert avail[shop_b.id]["items"][0]["name"] == "Filter Coffee"
 
+
+@pytest.mark.django_db
+def test_upi_qr_generation_and_non_payer_today_view(trio_env):
+    from tea.poll_service import close_poll_and_finalize, make_upi_link_and_qr
+
+    upi_url, qr_svg = make_upi_link_and_qr("ramesh@upi", "Ramesh", Decimal("25.00"), "ChaiRound test")
+    assert upi_url.startswith("upi://pay?pa=ramesh%40upi")
+    assert "<svg" in qr_svg
+
+    g = trio_env["group"]
+    ramesh = trio_env["ramesh"]
+    suresh = trio_env["suresh"]
+    tea = trio_env["tea"]
+
+    for m in (ramesh, suresh):
+        m.user.profile.upi_id = f"{m.user.username}@upi"
+        m.user.profile.save(update_fields=["upi_id"])
+
+    poll = _make_open_poll(g, trio_env["schedule"], trio_env["shop"], date.today())
+    Vote.objects.create(poll=poll, member=ramesh, item=tea, quantity=1)
+    Vote.objects.create(poll=poll, member=suresh, item=tea, quantity=2)
+    pick, bill = close_poll_and_finalize(poll)
+    assert pick is not None and bill is not None
+
+    non_payer = suresh if pick.member_id == ramesh.id else ramesh
+    client = APIClient()
+    client.force_authenticate(user=non_payer.user)
+
+    res = client.get(f"/api/v1/groups/{g.code}/today/?poll={poll.id}")
+    assert res.status_code == 200
+    assert res.json()["bill"]["upi_url"].startswith("upi://pay?")
+    assert "<svg" in res.json()["bill"]["upi_qr_svg"]
+
+    split_res = client.get(f"/api/v1/bills/{bill.id}/split/")
+    assert split_res.status_code == 200
+    assert "<svg" in split_res.json()["upi_qr_svg"]
+
