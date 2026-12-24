@@ -50,6 +50,7 @@ from tea.poll_service import (
     create_poll_for_schedule,
     get_effective_items_for_poll,
     get_included_shop_ids_for_group,
+    get_poll_shop_label,
     make_upi_link_and_qr,
     notify_poll_opened,
 )
@@ -162,7 +163,7 @@ def home_api_view(request):
                 "status": poll.status,
                 "opens_at": poll.opens_at.isoformat(),
                 "closes_at": poll.closes_at.isoformat(),
-                "shop_name": poll.shop.name if poll.shop else "No shop",
+                "shop_name": get_poll_shop_label(poll),
                 "group": {"code": poll.group.code, "name": poll.group.name},
                 "voted_count": voted_count,
                 "total_members": total_members,
@@ -369,9 +370,40 @@ def group_today_api(request, code: str):
     owner_extras = {}
     if membership.is_owner:
         inc_ids = set(get_included_shop_ids_for_group(group))
+        hidden_item_ids = set(
+            GroupHiddenItem.objects.filter(group=group).values_list("item_id", flat=True)
+        )
+        price_overrides = {
+            gp.item_id: gp.price
+            for gp in GroupItemPrice.objects.filter(group=group)
+        }
+        vis_shops = list(Shop.objects.visible_to(group))
+        vis_items_qs = (
+            Item.objects.visible_to(group)
+            .filter(shop_id__in=[s.id for s in vis_shops], active=True)
+            .exclude(id__in=hidden_item_ids)
+            .order_by("name", "id")
+        )
+        items_by_shop: dict[int, list[dict]] = {}
+        for it in vis_items_qs:
+            items_by_shop.setdefault(it.shop_id, []).append(
+                {
+                    "id": it.id,
+                    "name": it.name,
+                    "price": str(price_overrides.get(it.id, it.price)),
+                    "shop_id": it.shop_id,
+                }
+            )
         owner_extras["available_shops"] = [
-            {"id": s.id, "name": s.name, "is_included": s.id in inc_ids}
-            for s in Shop.objects.visible_to(group)
+            {
+                "id": s.id,
+                "name": s.name,
+                "is_common": s.is_common,
+                "is_included": s.id in inc_ids,
+                "item_count": len(items_by_shop.get(s.id, [])),
+                "items": items_by_shop.get(s.id, []),
+            }
+            for s in vis_shops
         ]
         owner_extras["delete_impact"] = _poll_delete_impact(poll) if poll else None
 

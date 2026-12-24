@@ -326,6 +326,33 @@ def build_order_summary(poll: Poll, active_member_ids: set[int], votes_by_member
     }
 
 
+def get_poll_shop_names(poll: Poll) -> list[str]:
+    """Return display names of shops active for this poll."""
+    if poll.manual_shop_ids:
+        return list(
+            Shop.objects.filter(id__in=[int(sid) for sid in poll.manual_shop_ids])
+            .order_by("name")
+            .values_list("name", flat=True)
+        )
+    if poll.shop_id and poll.shop:
+        return [poll.shop.name]
+    inc_ids = get_included_shop_ids_for_group(poll.group)
+    if not inc_ids:
+        return []
+    return list(Shop.objects.filter(id__in=inc_ids).order_by("name").values_list("name", flat=True))
+
+
+def get_poll_shop_label(poll: Poll) -> str:
+    names = get_poll_shop_names(poll)
+    if not names:
+        return "No shop selected"
+    if len(names) == 1:
+        return names[0]
+    if len(names) == 2:
+        return f"{names[0]}, {names[1]}"
+    return f"{len(names)} shops"
+
+
 def build_poll_state(poll: Poll) -> dict[str, Any]:
     members = list(
         poll.group.memberships.filter(active=True)
@@ -393,20 +420,8 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
             "spinner": pick.spinner_data,
         }
 
-    if poll.shop:
-        shop_label = poll.shop.name
-    else:
-        inc_names = list(
-            Shop.objects.filter(id__in=get_included_shop_ids_for_group(poll.group))
-            .order_by("name")
-            .values_list("name", flat=True)
-        )
-        if not inc_names:
-            shop_label = "No shop selected"
-        elif len(inc_names) == 1:
-            shop_label = inc_names[0]
-        else:
-            shop_label = f"{len(inc_names)} shops"
+    shop_names = get_poll_shop_names(poll)
+    shop_label = get_poll_shop_label(poll)
 
     started_by_name = ""
     if poll.started_by_id:
@@ -426,6 +441,7 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
             "date": poll.date.isoformat(),
             "status": poll.status,
             "shop_name": shop_label,
+            "shop_names": shop_names,
             "opens_at": poll.opens_at.isoformat(),
             "closes_at": eff_close.isoformat(),
             "auto_close_at": eff_close.isoformat(),

@@ -247,3 +247,70 @@ def test_order_summary_with_sugar_preferences_leaves_split_unchanged(trio_env):
     assert bill.total_amount == Decimal("45.00")
     assert bill.lines.get(member=gopesh).item_name_snapshot == "Tea"
     assert bill.lines.get(member=gopesh).amount == Decimal("10")
+
+
+@pytest.mark.django_db
+def test_manual_poll_single_and_multiselect_shops(trio_env):
+    g = trio_env["group"]
+    ramesh = trio_env["ramesh"]
+    shop_a = trio_env["shop"]
+    tea_a = trio_env["tea"]
+    samosa_a = trio_env["samosa"]
+
+    shop_b = Shop.objects.create(group=g, name="Gupta Coffee")
+    coffee_b = Item.objects.create(shop=shop_b, group=g, name="Filter Coffee", category=Item.Category.COFFEE, price=Decimal("20.00"))
+    shop_c = Shop.objects.create(group=g, name="Unselected Bakery")
+    bun_c = Item.objects.create(shop=shop_c, group=g, name="Cream Bun", category=Item.Category.SNACKS, price=Decimal("18.00"))
+
+    c_admin = APIClient()
+    c_admin.force_authenticate(user=ramesh.user)
+
+    # Empty shops list rejected when visible shops exist
+    r_empty = c_admin.post(
+        f"/api/v1/groups/{g.code}/polls/start-now/",
+        {"name": "Empty", "shops": []},
+        format="json",
+    )
+    assert r_empty.status_code == 400
+
+    # Single shop: only Shop B's items listed, shop_name = Gupta Coffee
+    r_single = c_admin.post(
+        f"/api/v1/groups/{g.code}/polls/start-now/",
+        {"name": "Coffee Break", "shops": [shop_b.id], "notify": False},
+        format="json",
+    )
+    assert r_single.status_code == 201
+    st_single = r_single.json()["poll_state"]
+    assert st_single["poll"]["shop_name"] == "Gupta Coffee"
+    assert [it["id"] for it in st_single["items"]] == [coffee_b.id]
+
+    # Multi-select shops (Shop A + Shop B): Shop C excluded
+    r_multi = c_admin.post(
+        f"/api/v1/groups/{g.code}/polls/start-now/",
+        {"name": "Combo Poll", "shops": [shop_a.id, shop_b.id], "notify": False},
+        format="json",
+    )
+    assert r_multi.status_code == 201
+    st_multi = r_multi.json()["poll_state"]
+    assert st_multi["poll"]["shop_name"] == "Gupta Coffee, Sharma Tea"
+    multi_item_ids = {it["id"] for it in st_multi["items"]}
+    assert multi_item_ids == {tea_a.id, samosa_a.id, coffee_b.id}
+    assert bun_c.id not in multi_item_ids
+
+    # Narrowing items inside selected shops ignores unselected shop's item
+    r_items = c_admin.post(
+        f"/api/v1/groups/{g.code}/polls/start-now/",
+        {"name": "Tea Only", "shops": [shop_a.id, shop_b.id], "items": [tea_a.id, bun_c.id], "notify": False},
+        format="json",
+    )
+    assert r_items.status_code == 201
+    assert [it["id"] for it in r_items.json()["poll_state"]["items"]] == [tea_a.id]
+
+    # available_shops payload on today endpoint includes items and counts
+    today_res = c_admin.get(f"/api/v1/groups/{g.code}/today/")
+    assert today_res.status_code == 200
+    avail = {s["id"]: s for s in today_res.json()["available_shops"]}
+    assert avail[shop_a.id]["item_count"] == 2
+    assert avail[shop_b.id]["item_count"] == 1
+    assert avail[shop_b.id]["items"][0]["name"] == "Filter Coffee"
+

@@ -87,7 +87,7 @@ document.addEventListener('alpine:init', () => {
       introDismissed: localStorage.getItem(`chai_intro_done_${code}`) === '1',
       spinner: null,
       startOpen: false,
-      startForm: { name: 'Tea now', duration: '60', notify: true, countsTowardRotation: true, shopIds: [] },
+      startForm: { name: 'Tea now', duration: '60', notify: true, countsTowardRotation: true, shopIds: [], itemIds: [] },
       deleteOpen: false,
       deleteForm: { reason: '', notify: false, confirmText: '' },
       deletedPolls: [],
@@ -378,12 +378,90 @@ document.addEventListener('alpine:init', () => {
           });
         }
       },
+      get startAvailableItems() {
+        const shops = this.state.available_shops || [];
+        const selected = new Set(this.startForm.shopIds || []);
+        const out = [];
+        for (const sh of shops) {
+          if (selected.has(sh.id)) {
+            for (const it of sh.items || []) out.push(it);
+          }
+        }
+        return out;
+      },
+      get startEffectiveItemCount() {
+        const validIds = new Set(this.startAvailableItems.map((i) => i.id));
+        return (this.startForm.itemIds || []).filter((id) => validIds.has(id)).length;
+      },
+      toggleStartShop(shopId) {
+        const shops = this.state.available_shops || [];
+        const shop = shops.find((s) => s.id === shopId);
+        const shopItemIds = (shop?.items || []).map((i) => i.id);
+        if (this.startForm.shopIds.includes(shopId)) {
+          this.startForm.shopIds = this.startForm.shopIds.filter((id) => id !== shopId);
+          this.startForm.itemIds = this.startForm.itemIds.filter((id) => !shopItemIds.includes(id));
+        } else {
+          this.startForm.shopIds = [...this.startForm.shopIds, shopId];
+          const merged = new Set([...this.startForm.itemIds, ...shopItemIds]);
+          this.startForm.itemIds = Array.from(merged);
+        }
+      },
+      selectAllStartShops() {
+        const shops = this.state.available_shops || [];
+        this.startForm.shopIds = shops.map((s) => s.id);
+        const allItems = [];
+        for (const sh of shops) {
+          for (const it of sh.items || []) allItems.push(it.id);
+        }
+        this.startForm.itemIds = Array.from(new Set(allItems));
+      },
+      clearStartShops() {
+        this.startForm.shopIds = [];
+        this.startForm.itemIds = [];
+      },
+      toggleStartItem(itemId) {
+        if (this.startForm.itemIds.includes(itemId)) {
+          this.startForm.itemIds = this.startForm.itemIds.filter((id) => id !== itemId);
+        } else {
+          this.startForm.itemIds = [...this.startForm.itemIds, itemId];
+        }
+      },
       openStartModal() {
-        const defaults = (this.state.available_shops || []).filter((s) => s.is_included).map((s) => s.id);
-        this.startForm = { name: 'Tea now', duration: '60', notify: true, countsTowardRotation: true, shopIds: defaults };
+        const shops = this.state.available_shops || [];
+        let defaults = shops.filter((s) => s.is_included).map((s) => s.id);
+        if (defaults.length === 0 && shops.length > 0) defaults = [shops[0].id];
+        const defaultItems = [];
+        for (const sh of shops) {
+          if (defaults.includes(sh.id)) {
+            for (const it of sh.items || []) defaultItems.push(it.id);
+          }
+        }
+        this.startForm = {
+          name: 'Tea now',
+          duration: '60',
+          notify: true,
+          countsTowardRotation: true,
+          shopIds: defaults,
+          itemIds: Array.from(new Set(defaultItems)),
+        };
         this.startOpen = true;
       },
       async submitStartPoll() {
+        const availShops = this.state.available_shops || [];
+        if (availShops.length > 0 && this.startForm.shopIds.length === 0) {
+          pushToast('Please select at least one shop', 'error');
+          return;
+        }
+        const availItemIds = this.startAvailableItems.map((i) => i.id);
+        const chosenItemIds = this.startForm.itemIds.filter((id) => availItemIds.includes(id));
+        if (availItemIds.length > 0 && chosenItemIds.length === 0) {
+          pushToast('Please select at least one item', 'error');
+          return;
+        }
+        // Only send `items` when admin explicitly narrowed down the selected shops' items
+        const itemsPayload = (availItemIds.length > 0 && chosenItemIds.length < availItemIds.length)
+          ? chosenItemIds
+          : [];
         try {
           const res = await apiFetch(`/api/v1/groups/${this.code}/polls/start-now/`, {
             method: 'POST',
@@ -392,6 +470,7 @@ document.addEventListener('alpine:init', () => {
               name: this.startForm.name || 'Tea now',
               duration: this.startForm.duration,
               shops: this.startForm.shopIds,
+              items: itemsPayload,
               notify: this.startForm.notify,
               counts_toward_rotation: this.startForm.countsTowardRotation,
             }),

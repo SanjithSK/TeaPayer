@@ -90,10 +90,13 @@
               x-text="poll?.status === 'open' ? 'Open' : (poll?.status === 'skipped' ? 'Cancelled' : 'Closed')"></span>
       </div>
       <h1 class="text-2xl font-bold" style="margin:4px 0 0" x-text="poll ? poll.title : 'Today'"></h1>
-      <p class="text-sm muted row" style="margin:4px 0 0;gap:6px" x-show="poll">
-        <svg width="14" height="14"><use href="#icon-clock"/></svg>
-        <span x-text="poll?.status === 'open' ? (fmtRel(poll.closes_at) + ' (' + fmt12(poll.closes_at) + ')') : (poll?.status === 'skipped' ? 'Poll cancelled for today' : 'Closed at ' + fmt12(poll?.closes_at))"></span>
-      </p>
+      <div class="row" style="margin-top:4px;gap:8px" x-show="poll">
+        <span class="text-sm muted row" style="gap:6px">
+          <svg width="14" height="14"><use href="#icon-clock"/></svg>
+          <span x-text="poll?.status === 'open' ? (fmtRel(poll.closes_at) + ' (' + fmt12(poll.closes_at) + ')') : (poll?.status === 'skipped' ? 'Poll cancelled for today' : 'Closed at ' + fmt12(poll?.closes_at))"></span>
+        </span>
+        <span class="pill" x-show="poll?.shop_name && poll?.shop_name !== 'No shop selected'" style="font-size:0.75rem;padding:2px 8px" x-text="poll?.shop_name"></span>
+      </div>
     </div>
     <a :href="'https://wa.me/?text=' + encodeURIComponent('Join today\'s ' + state.group.name + ' tea poll: ' + window.location.href)"
        target="_blank" rel="noopener noreferrer" class="retro-btn retro-btn-sm">
@@ -431,14 +434,55 @@
         <div class="text-xs muted">Closes automatically at midnight at the latest.</div>
       </div>
       <div class="stack-sm" x-show="(state.available_shops || []).length > 0">
-        <div class="text-sm font-bold">Shops for this poll</div>
+        <div class="row-between">
+          <div>
+            <div class="text-sm font-bold">Shops for this poll</div>
+            <div class="text-xs muted">Pick one shop or multiple shops — only their items will show.</div>
+          </div>
+          <div class="row" style="gap:8px">
+            <button type="button" class="retro-btn-link text-xs" style="min-height:auto;padding:2px" @click="selectAllStartShops()">All</button>
+            <button type="button" class="retro-btn-link text-xs" style="min-height:auto;padding:2px" @click="clearStartShops()">Clear</button>
+          </div>
+        </div>
         <div class="row">
           <template x-for="sh in state.available_shops || []" :key="sh.id">
-            <label class="filter-chip" :class="startForm.shopIds.includes(sh.id) && 'active'" style="cursor:pointer">
-              <input type="checkbox" :value="sh.id" x-model.number="startForm.shopIds" style="display:none" />
+            <button type="button" class="filter-chip" :class="startForm.shopIds.includes(sh.id) && 'active'"
+                    :aria-pressed="startForm.shopIds.includes(sh.id)"
+                    @click="toggleStartShop(sh.id)" style="gap:5px">
+              <span x-show="startForm.shopIds.includes(sh.id)">✓</span>
               <span x-text="sh.name"></span>
-            </label>
+              <span class="text-xs" style="opacity:0.75" x-text="'(' + (sh.item_count || 0) + ')'"></span>
+            </button>
           </template>
+        </div>
+        <div class="text-xs" style="color:var(--red)" x-show="startForm.shopIds.length === 0">
+          Please select at least one shop.
+        </div>
+      </div>
+
+      <div class="stack-sm" x-show="startAvailableItems.length > 0">
+        <div class="row-between">
+          <div>
+            <div class="text-sm font-bold" x-text="'Items in this poll (' + startEffectiveItemCount + ' of ' + startAvailableItems.length + ')'"></div>
+            <div class="text-xs muted">All items from selected shop(s) are included unless you uncheck some.</div>
+          </div>
+          <button type="button" class="retro-btn-link text-xs" style="min-height:auto;padding:2px"
+                  x-show="startForm.itemIds.length > 0 && startForm.itemIds.length < startAvailableItems.length"
+                  @click="startForm.itemIds = startAvailableItems.map((i) => i.id)">Select all</button>
+        </div>
+        <div class="row" style="gap:6px;max-height:140px;overflow-y:auto;padding:2px 0">
+          <template x-for="it in startAvailableItems" :key="it.id">
+            <button type="button" class="sugar-chip" :class="startForm.itemIds.includes(it.id) && 'active'"
+                    :aria-pressed="startForm.itemIds.includes(it.id)"
+                    @click="toggleStartItem(it.id)" style="gap:4px">
+              <span x-show="startForm.itemIds.includes(it.id)">✓</span>
+              <span x-text="it.name"></span>
+              <span style="opacity:0.75" x-text="'Rs.' + it.price"></span>
+            </button>
+          </template>
+        </div>
+        <div class="text-xs" style="color:var(--red)" x-show="startForm.shopIds.length > 0 && startForm.itemIds.length === 0">
+          Select at least one item from the chosen shop(s).
         </div>
       </div>
       <div class="stack-sm">
@@ -447,7 +491,9 @@
       </div>
       <div class="row" style="justify-content:flex-end">
         <button type="button" class="retro-btn retro-btn-sm" @click="startOpen = false">Cancel</button>
-        <button type="button" class="retro-btn retro-btn-primary retro-btn-sm" @click="submitStartPoll()">Start poll</button>
+        <button type="button" class="retro-btn retro-btn-primary retro-btn-sm"
+                :disabled="((state.available_shops || []).length > 0 && startForm.shopIds.length === 0) || (startAvailableItems.length > 0 && startForm.itemIds.length === 0)"
+                @click="submitStartPoll()">Start poll</button>
       </div>
     </div>
   </div>

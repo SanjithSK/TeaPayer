@@ -907,7 +907,9 @@ summary:focus-visible {
 
 .modal-panel {
   width: 100%;
-  max-width: 420px;
+  max-width: 460px;
+  max-height: 90vh;
+  overflow-y: auto;
 }
 
 /* Sugar toggle & restaurant order summary */
