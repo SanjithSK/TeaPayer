@@ -334,7 +334,6 @@ def test_upi_qr_generation_and_non_payer_today_view(trio_env):
 
     poll = Poll.objects.create(
         group=g,
-        schedule=trio_env["schedule"],
         shop=trio_env["shop"],
         date=timezone.localdate(),
         status=Poll.Status.OPEN,
