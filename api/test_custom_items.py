@@ -14,15 +14,15 @@ User = get_user_model()
 
 @pytest.fixture
 def custom_env(db):
+    from accounts.services import get_or_create_profile
+
     u1 = User.objects.create_user(username="c_ramesh", email="c_ramesh@example.com")
     u2 = User.objects.create_user(username="c_suresh", email="c_suresh@example.com")
     u3 = User.objects.create_user(username="c_gopesh", email="c_gopesh@example.com")
-    u1.profile.display_name = "Ramesh"
-    u1.profile.save(update_fields=["display_name"])
-    u2.profile.display_name = "Suresh"
-    u2.profile.save(update_fields=["display_name"])
-    u3.profile.display_name = "Gopesh"
-    u3.profile.save(update_fields=["display_name"])
+    for u, name in [(u1, "Ramesh"), (u2, "Suresh"), (u3, "Gopesh")]:
+        p = get_or_create_profile(u)
+        p.display_name = name
+        p.save(update_fields=["display_name"])
 
     g = Group.objects.create(name="Custom Chai", created_by=u1)
     m1 = Membership.objects.create(group=g, user=u1, role=Membership.Role.OWNER)

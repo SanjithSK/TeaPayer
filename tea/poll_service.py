@@ -283,7 +283,7 @@ def build_order_summary(
             b = buckets.get(bkey)
             if not b:
                 b = {
-                    "item_id": bkey,
+                    "item_id": it.id,
                     "name": it.name,
                     "category": it.category,
                     "shop_name": it.shop.name if it.shop_id else "",
