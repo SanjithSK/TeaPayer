@@ -380,38 +380,49 @@ document.addEventListener('alpine:init', () => {
       },
       get startAvailableItems() {
         const shops = this.state.available_shops || [];
-        const selected = new Set(this.startForm.shopIds || []);
+        const selected = new Set((this.startForm.shopIds || []).map((id) => Number(id)));
         const out = [];
         for (const sh of shops) {
-          if (selected.has(sh.id)) {
+          if (selected.has(Number(sh.id))) {
             for (const it of sh.items || []) out.push(it);
           }
         }
         return out;
       },
       get startEffectiveItemCount() {
-        const validIds = new Set(this.startAvailableItems.map((i) => i.id));
-        return (this.startForm.itemIds || []).filter((id) => validIds.has(id)).length;
+        const validIds = new Set(this.startAvailableItems.map((i) => Number(i.id)));
+        return (this.startForm.itemIds || []).filter((id) => validIds.has(Number(id))).length;
+      },
+      isStartShopSelected(shopId) {
+        const sid = Number(shopId);
+        return (this.startForm.shopIds || []).some((id) => Number(id) === sid);
+      },
+      isStartItemSelected(itemId) {
+        const iid = Number(itemId);
+        return (this.startForm.itemIds || []).some((id) => Number(id) === iid);
       },
       toggleStartShop(shopId) {
+        const sid = Number(shopId);
         const shops = this.state.available_shops || [];
-        const shop = shops.find((s) => s.id === shopId);
-        const shopItemIds = (shop?.items || []).map((i) => i.id);
-        if (this.startForm.shopIds.includes(shopId)) {
-          this.startForm.shopIds = this.startForm.shopIds.filter((id) => id !== shopId);
-          this.startForm.itemIds = this.startForm.itemIds.filter((id) => !shopItemIds.includes(id));
+        const shop = shops.find((s) => Number(s.id) === sid);
+        const shopItemIds = (shop?.items || []).map((i) => Number(i.id));
+        const currentShops = (this.startForm.shopIds || []).map((id) => Number(id));
+        const currentItems = (this.startForm.itemIds || []).map((id) => Number(id));
+        if (currentShops.includes(sid)) {
+          this.startForm.shopIds = currentShops.filter((id) => id !== sid);
+          this.startForm.itemIds = currentItems.filter((id) => !shopItemIds.includes(id));
         } else {
-          this.startForm.shopIds = [...this.startForm.shopIds, shopId];
-          const merged = new Set([...this.startForm.itemIds, ...shopItemIds]);
+          this.startForm.shopIds = [...currentShops, sid];
+          const merged = new Set([...currentItems, ...shopItemIds]);
           this.startForm.itemIds = Array.from(merged);
         }
       },
       selectAllStartShops() {
         const shops = this.state.available_shops || [];
-        this.startForm.shopIds = shops.map((s) => s.id);
+        this.startForm.shopIds = shops.map((s) => Number(s.id));
         const allItems = [];
         for (const sh of shops) {
-          for (const it of sh.items || []) allItems.push(it.id);
+          for (const it of sh.items || []) allItems.push(Number(it.id));
         }
         this.startForm.itemIds = Array.from(new Set(allItems));
       },
@@ -420,20 +431,22 @@ document.addEventListener('alpine:init', () => {
         this.startForm.itemIds = [];
       },
       toggleStartItem(itemId) {
-        if (this.startForm.itemIds.includes(itemId)) {
-          this.startForm.itemIds = this.startForm.itemIds.filter((id) => id !== itemId);
+        const iid = Number(itemId);
+        const currentItems = (this.startForm.itemIds || []).map((id) => Number(id));
+        if (currentItems.includes(iid)) {
+          this.startForm.itemIds = currentItems.filter((id) => id !== iid);
         } else {
-          this.startForm.itemIds = [...this.startForm.itemIds, itemId];
+          this.startForm.itemIds = [...currentItems, iid];
         }
       },
       openStartModal() {
         const shops = this.state.available_shops || [];
-        let defaults = shops.filter((s) => s.is_included).map((s) => s.id);
-        if (defaults.length === 0 && shops.length > 0) defaults = [shops[0].id];
+        let defaults = shops.filter((s) => s.is_included).map((s) => Number(s.id));
+        if (defaults.length === 0 && shops.length > 0) defaults = [Number(shops[0].id)];
         const defaultItems = [];
         for (const sh of shops) {
-          if (defaults.includes(sh.id)) {
-            for (const it of sh.items || []) defaultItems.push(it.id);
+          if (defaults.includes(Number(sh.id))) {
+            for (const it of sh.items || []) defaultItems.push(Number(it.id));
           }
         }
         this.startForm = {
@@ -452,8 +465,8 @@ document.addEventListener('alpine:init', () => {
           pushToast('Please select at least one shop', 'error');
           return;
         }
-        const availItemIds = this.startAvailableItems.map((i) => i.id);
-        const chosenItemIds = this.startForm.itemIds.filter((id) => availItemIds.includes(id));
+        const availItemIds = this.startAvailableItems.map((i) => Number(i.id));
+        const chosenItemIds = (this.startForm.itemIds || []).map((id) => Number(id)).filter((id) => availItemIds.includes(id));
         if (availItemIds.length > 0 && chosenItemIds.length === 0) {
           pushToast('Please select at least one item', 'error');
           return;
@@ -469,7 +482,7 @@ document.addEventListener('alpine:init', () => {
             body: JSON.stringify({
               name: this.startForm.name || 'Tea now',
               duration: this.startForm.duration,
-              shops: this.startForm.shopIds,
+              shops: this.startForm.shopIds.map((id) => Number(id)),
               items: itemsPayload,
               notify: this.startForm.notify,
               counts_toward_rotation: this.startForm.countsTowardRotation,

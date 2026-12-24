@@ -88,6 +88,11 @@ html.dark {
   box-sizing: border-box;
 }
 
+html {
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+}
+
 body.retro-body {
   margin: 0;
   font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
@@ -96,8 +101,10 @@ body.retro-body {
   background-color: var(--bg-page);
   color: var(--text-main);
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -222,6 +229,7 @@ a {
   right: 0;
   top: calc(100% + var(--sp-2));
   width: 232px;
+  max-width: calc(100vw - 24px);
   padding: var(--sp-2);
   z-index: 50;
 }
@@ -309,7 +317,13 @@ a {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-soft);
-  padding: 20px;
+  padding: 16px;
+}
+
+@media (min-width: 640px) {
+  .retro-card {
+    padding: 20px;
+  }
 }
 
 /* Formerly dashed ticket — now calm subtle surface row/block */
@@ -357,6 +371,8 @@ a {
   background-color: var(--surface-card);
   color: var(--text-main);
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
 }
 
@@ -638,15 +654,21 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 14px;
-  min-height: 36px;
+  padding: 8px 14px;
+  min-height: 44px;
   border-radius: 9999px;
   border: 1px solid var(--border-color);
   background-color: var(--surface-card);
   color: var(--text-main);
-  font-size: 0.875rem;
+  font-family: inherit;
+  font-size: 0.9rem;
   font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
 
 .filter-chip:hover {
@@ -902,14 +924,35 @@ summary:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--sp-4);
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (min-width: 640px) {
+  .modal-backdrop {
+    padding: var(--sp-4);
+  }
 }
 
 .modal-panel {
   width: 100%;
   max-width: 460px;
   max-height: 90vh;
+  max-height: 92dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  position: relative;
+  z-index: 1;
+}
+
+.modal-chip-scroll {
+  max-height: 180px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 0;
 }
 
 /* Sugar toggle & restaurant order summary */
@@ -917,16 +960,20 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 5px 10px;
-  min-height: 32px;
+  padding: 6px 12px;
+  min-height: 36px;
   border-radius: 9999px;
   border: 1px solid var(--border-color);
   background-color: var(--surface-card);
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
   transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
 
