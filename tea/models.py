@@ -398,9 +398,14 @@ class Vote(models.Model):
 
 
 class VoteItem(models.Model):
+    class SugarOption(models.TextChoices):
+        WITHOUT = "without", "Without sugar"
+        WITH = "with", "With sugar"
+
     vote = models.ForeignKey(Vote, on_delete=models.CASCADE, related_name="vote_items")
     item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name="vote_items")
     quantity = models.PositiveSmallIntegerField(default=1)
+    sugar_option = models.CharField(max_length=16, choices=SugarOption.choices, default=SugarOption.WITH)
     without_sugar_qty = models.PositiveSmallIntegerField(default=0)
 
     class Meta:

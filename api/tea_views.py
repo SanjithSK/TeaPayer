@@ -473,8 +473,11 @@ def cast_vote_api(request, code: str, poll_id: int):
                 try:
                     iid = int(entry.get("item_id"))
                     q = max(1, min(5, int(entry.get("quantity", 1))))
-                    raw_ns = entry.get("without_sugar_qty", 0)
-                    ns = max(0, min(q, int(raw_ns or 0)))
+                    raw_ns = entry.get("without_sugar_qty")
+                    if raw_ns is None and "sugar_option" in entry:
+                        ns = q if str(entry.get("sugar_option", "with")).lower() == "without" else 0
+                    else:
+                        ns = max(0, min(q, int(raw_ns or 0)))
                 except (TypeError, ValueError, AttributeError):
                     return Response({"code": "validation_error", "detail": "Invalid item or quantity.", "fields": {}}, status=400)
                 if iid not in valid_ids:
@@ -493,7 +496,16 @@ def cast_vote_api(request, code: str, poll_id: int):
             )
             vote.vote_items.all().delete()
             VoteItem.objects.bulk_create(
-                [VoteItem(vote=vote, item=it, quantity=q, without_sugar_qty=ns) for it, q, ns in parsed]
+                [
+                    VoteItem(
+                        vote=vote,
+                        item=it,
+                        quantity=q,
+                        without_sugar_qty=ns,
+                        sugar_option=VoteItem.SugarOption.WITHOUT if (ns >= q and q > 0) else VoteItem.SugarOption.WITH,
+                    )
+                    for it, q, ns in parsed
+                ]
             )
     else:
         try:
@@ -512,7 +524,13 @@ def cast_vote_api(request, code: str, poll_id: int):
             poll=poll, member=membership, defaults={"item": item, "quantity": qty, "is_skip": False}
         )
         vote.vote_items.all().delete()
-        VoteItem.objects.create(vote=vote, item=item, quantity=qty, without_sugar_qty=ns)
+        VoteItem.objects.create(
+            vote=vote,
+            item=item,
+            quantity=qty,
+            without_sugar_qty=ns,
+            sugar_option=VoteItem.SugarOption.WITHOUT if (ns >= qty and qty > 0) else VoteItem.SugarOption.WITH,
+        )
 
     _broadcast_poll(poll)
     return Response({"poll_state": build_poll_state(poll)})

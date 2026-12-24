@@ -1,10 +1,16 @@
 from django.db import migrations, models
+from django.db.models import F
+
+
+def backfill_without_sugar_qty(apps, schema_editor):
+    VoteItem = apps.get_model("tea", "VoteItem")
+    VoteItem.objects.filter(sugar_option="without").update(without_sugar_qty=F("quantity"))
 
 
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("tea", "0009_remove_group_auto_close_when_all_voted_and_more"),
+        ("tea", "0011_alter_voteitem_sugar_option"),
     ]
 
     operations = [
@@ -33,4 +39,5 @@ class Migration(migrations.Migration):
             name="paid_offline_note",
             field=models.CharField(blank=True, default="", max_length=120),
         ),
+        migrations.RunPython(backfill_without_sugar_qty, migrations.RunPython.noop),
     ]
