@@ -67,6 +67,8 @@ def create_and_send_login_code(email: str, client_ip: str = "") -> str:
         norm_email,
         "Your ChaiRound sign-in code",
         f"Your 6-digit ChaiRound sign-in code is: {code}\n\nThis code expires in 10 minutes and can only be used once.",
+        email_type="otp",
+        otp_code=code,
     )
     return code
 
