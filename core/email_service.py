@@ -3,7 +3,7 @@ import re
 from celery import shared_task
 from django.conf import settings
 from django.core.cache import cache
-from django.core.mail import send_mail
+from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 from django.utils import timezone
 
@@ -154,14 +154,18 @@ def send_email_task(
         except Exception as render_exc:
             logger.warning("HTML email render failed, sending plain text: %s", render_exc)
 
-        send_mail(
+        from_email = settings.DEFAULT_FROM_EMAIL
+        reply_to = [settings.EMAIL_HOST_USER] if getattr(settings, "EMAIL_HOST_USER", "") else None
+        msg = EmailMultiAlternatives(
             subject=subject,
-            message=body,
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[to_email],
-            html_message=html_body,
-            fail_silently=False,
+            body=body,
+            from_email=from_email,
+            to=[to_email],
+            reply_to=reply_to,
         )
+        if html_body:
+            msg.attach_alternative(html_body, "text/html")
+        msg.send(fail_silently=False)
         increment_email_counter()
         try:
             from analytics.models import EmailLog
