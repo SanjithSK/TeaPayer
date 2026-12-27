@@ -9,8 +9,15 @@ document.addEventListener('alpine:init', () => {
       isOwner: Boolean(init.is_owner),
       groupImage: init.image_url_256 || init.image_url || '',
       inviteCode: init.invite_code || '',
+      rotationResetAt: init.rotation_reset_at || null,
       members: init.members || [],
       copied: false,
+      fmtDate(iso) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return iso;
+        return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+      },
       async copyInvite() {
         await copyText(this.inviteCode);
         this.copied = true;
@@ -51,11 +58,21 @@ document.addEventListener('alpine:init', () => {
             return;
           }
           this.inviteCode = res.invite_code || '';
+          this.rotationResetAt = res.rotation_reset_at || null;
           this.members = res.members;
           pushToast('Settings updated', 'success');
         } catch (e) {
           pushToast(e instanceof ApiError ? e.message : "Couldn't update settings", 'error');
         }
+      },
+      async resetRoll() {
+        const ok = await openConfirm({
+          title: 'Reset turn order (roll)?',
+          description: 'Use this after testing or to start a fresh round. Resets everyone’s paid status, offline marks, extra turns, and priority flags back to Round #1. Past bills and dues are kept safe.',
+          confirmLabel: 'Reset roll',
+          destructive: true,
+        });
+        if (ok) await this.act({ action: 'reset_rotation', reason: 'Reset from Group settings' });
       },
       async transferOwnership(m) {
         const ok = await openConfirm({

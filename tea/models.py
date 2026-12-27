@@ -35,6 +35,7 @@ class Group(models.Model):
     invite_code = models.CharField(max_length=32, unique=True, default=default_invite_code)
     invite_enabled = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True)
+    rotation_reset_at = models.DateTimeField(null=True, blank=True)
     image_256 = models.CharField(max_length=255, blank=True, default="")
     image_96 = models.CharField(max_length=255, blank=True, default="")
     image_version = models.PositiveIntegerField(default=1)
@@ -379,6 +380,22 @@ class Vote(models.Model):
             return [(self.item, self.quantity)]
         return []
 
+    def get_order_entries(self) -> list[tuple["Item", int, int]]:
+        """Return (item, quantity, without_sugar_qty) tuples for display & restaurant summary."""
+        if self.is_skip:
+            return []
+        vis = list(self.vote_items.select_related("item").order_by("id"))
+        if vis:
+            out = []
+            for vi in vis:
+                if vi.item_id:
+                    ns = max(0, min(vi.quantity, vi.without_sugar_qty or 0))
+                    out.append((vi.item, vi.quantity, ns))
+            return out
+        if self.item_id:
+            return [(self.item, self.quantity, 0)]
+        return []
+
 
 class VoteItem(models.Model):
     class SugarOption(models.TextChoices):
@@ -389,9 +406,28 @@ class VoteItem(models.Model):
     item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name="vote_items")
     quantity = models.PositiveSmallIntegerField(default=1)
     sugar_option = models.CharField(max_length=16, choices=SugarOption.choices, default=SugarOption.WITH)
+    without_sugar_qty = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         unique_together = ("vote", "item")
+
+
+class CustomOrderItem(models.Model):
+    """One-time off-menu item typed by a member for a specific poll (price optional until updated)."""
+    poll = models.ForeignKey(Poll, on_delete=models.CASCADE, related_name="custom_items")
+    member = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="custom_order_items")
+    name = models.CharField(max_length=80)
+    quantity = models.PositiveSmallIntegerField(default=1)
+    unit_price = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+    def __str__(self) -> str:
+        price_str = f"Rs.{self.unit_price}" if self.unit_price is not None else "price TBD"
+        return f"{self.name} × {self.quantity} ({price_str})"
 
 
 class RotationCycle(models.Model):
@@ -416,10 +452,17 @@ class CycleMember(models.Model):
     member = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="cycle_entries")
     attended = models.BooleanField(default=False)
     paid_poll = models.ForeignKey(Poll, on_delete=models.SET_NULL, null=True, blank=True, related_name="paid_cycle_entries")
+    paid_offline = models.BooleanField(default=False)
+    paid_offline_date = models.DateField(null=True, blank=True)
+    paid_offline_note = models.CharField(max_length=120, blank=True, default="")
     excused = models.BooleanField(default=False)
 
     class Meta:
         unique_together = ("cycle", "member")
+
+    @property
+    def has_paid(self) -> bool:
+        return self.paid_poll_id is not None or self.paid_offline
 
 
 class PayerPick(models.Model):
@@ -457,11 +500,12 @@ class Bill(models.Model):
 class BillLine(models.Model):
     bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="lines")
     member = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="bill_lines")
-    item_name_snapshot = models.CharField(max_length=80)
+    item_name_snapshot = models.CharField(max_length=120)
     unit_price_snapshot = models.DecimalField(max_digits=8, decimal_places=2)
     quantity = models.PositiveSmallIntegerField()
     share_of_extras = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("0.00"))
     amount = models.DecimalField(max_digits=10, decimal_places=2)
+    has_unpriced_items = models.BooleanField(default=False)
 
     class Meta:
         unique_together = ("bill", "member")

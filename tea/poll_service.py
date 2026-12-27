@@ -102,6 +102,8 @@ def get_effective_items_for_poll(poll: Poll) -> list[dict[str, Any]]:
                 "name": item.name,
                 "shop_name": item.shop.name,
                 "category": item.get_category_display(),
+                "category_code": item.category,
+                "has_sugar_option": item.category in (Item.Category.TEA, Item.Category.COFFEE),
                 "price": str(eff_price),
                 "common_price": str(item.price),
                 "is_overridden": item.id in price_overrides,
@@ -237,6 +239,147 @@ def close_poll_and_finalize(poll: Poll) -> tuple[PayerPick | None, Bill | None]:
     return pick, bill
 
 
+def _format_order_entry_label(item: Item, qty: int, without_sugar_qty: int) -> str:
+    is_drink = item.category in (Item.Category.TEA, Item.Category.COFFEE)
+    if not is_drink or without_sugar_qty <= 0:
+        return f"{item.name} × {qty}"
+    if without_sugar_qty >= qty:
+        return f"{item.name} × {qty} (no sugar)"
+    return f"{item.name} × {qty} ({without_sugar_qty} no sugar)"
+
+
+def build_order_summary(
+    poll: Poll,
+    active_member_ids: set[int],
+    votes_by_member: dict[int, Vote],
+    custom_by_member: dict[int, list] | None = None,
+) -> dict[str, Any]:
+    """
+    Build a restaurant-friendly aggregated order summary (separate from billing/split), e.g.:
+      Tea 3 (2 with sugar, 1 without sugar)
+    Includes one-time custom items typed by members.
+    """
+    buckets: dict[str, dict[str, Any]] = {}
+    people_ordering = 0
+    total_items = 0
+    cat_order = {
+        Item.Category.TEA: 0,
+        Item.Category.COFFEE: 1,
+        Item.Category.SNACKS: 2,
+        Item.Category.OTHER: 3,
+    }
+    custom_by_member = custom_by_member or {}
+
+    for mid in active_member_ids:
+        v = votes_by_member.get(mid)
+        entries = v.get_order_entries() if (v and not v.is_skip) else []
+        citems = custom_by_member.get(mid, [])
+        if not entries and not citems:
+            continue
+        people_ordering += 1
+        for it, qty, ns_qty in entries:
+            is_drink = it.category in (Item.Category.TEA, Item.Category.COFFEE)
+            bkey = f"item:{it.id}"
+            b = buckets.get(bkey)
+            if not b:
+                b = {
+                    "item_id": it.id,
+                    "name": it.name,
+                    "category": it.category,
+                    "shop_name": it.shop.name if it.shop_id else "",
+                    "has_sugar_option": is_drink,
+                    "is_custom": False,
+                    "total_qty": 0,
+                    "with_sugar_qty": 0,
+                    "without_sugar_qty": 0,
+                }
+                buckets[bkey] = b
+            b["total_qty"] += qty
+            total_items += qty
+            if is_drink:
+                clamped_ns = max(0, min(qty, ns_qty))
+                b["without_sugar_qty"] += clamped_ns
+                b["with_sugar_qty"] += qty - clamped_ns
+
+        for ci in citems:
+            bkey = f"custom:{ci.name.strip().lower()}"
+            b = buckets.get(bkey)
+            if not b:
+                b = {
+                    "item_id": bkey,
+                    "name": ci.name.strip(),
+                    "category": Item.Category.OTHER,
+                    "shop_name": "Extra item",
+                    "has_sugar_option": False,
+                    "is_custom": True,
+                    "total_qty": 0,
+                    "with_sugar_qty": 0,
+                    "without_sugar_qty": 0,
+                }
+                buckets[bkey] = b
+            b["total_qty"] += ci.quantity
+            total_items += ci.quantity
+
+    summary_items = sorted(
+        buckets.values(),
+        key=lambda x: (cat_order.get(x["category"], 9), x["name"].lower(), str(x["item_id"])),
+    )
+
+    lines: list[str] = []
+    for row in summary_items:
+        total = row["total_qty"]
+        if row["has_sugar_option"]:
+            ws = row["with_sugar_qty"]
+            ns = row["without_sugar_qty"]
+            if ws > 0 and ns > 0:
+                detail = f"{ws} with sugar, {ns} without sugar"
+            elif ns > 0:
+                detail = f"{ns} without sugar"
+            else:
+                detail = f"{ws} with sugar"
+            row["summary_text"] = f"{row['name']} {total} ({detail})"
+        else:
+            row["summary_text"] = f"{row['name']} {total}"
+        lines.append(f"• {row['summary_text']}")
+
+    header = f"{poll.display_title} — Order summary ({people_ordering} {'person' if people_ordering == 1 else 'people'}, {total_items} {'item' if total_items == 1 else 'items'}):"
+    copy_text = (header + "\n" + "\n".join(lines)) if lines else ""
+
+    return {
+        "total_people": people_ordering,
+        "total_items": total_items,
+        "items": summary_items,
+        "copy_text": copy_text,
+    }
+
+
+def get_poll_shop_names(poll: Poll) -> list[str]:
+    """Return display names of shops active for this poll."""
+    if poll.manual_shop_ids:
+        return list(
+            Shop.objects.filter(id__in=[int(sid) for sid in poll.manual_shop_ids])
+            .order_by("name")
+            .values_list("name", flat=True)
+        )
+    if poll.shop_id and poll.shop:
+        return [poll.shop.name]
+    inc_ids = get_included_shop_ids_for_group(poll.group)
+    if not inc_ids:
+        return []
+    return list(Shop.objects.filter(id__in=inc_ids).order_by("name").values_list("name", flat=True))
+
+
+def get_poll_shop_label(poll: Poll) -> str:
+    names = get_poll_shop_names(poll)
+    if not names:
+        return "No shop selected"
+    if len(names) == 1:
+        return names[0]
+    if len(names) == 2:
+        return f"{names[0]}, {names[1]}"
+    return f"{len(names)} shops"
+
+
 def build_poll_state(poll: Poll) -> dict[str, Any]:
     members = list(
         poll.group.memberships.filter(active=True)
@@ -245,8 +388,11 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
     )
     votes_by_member = {
         v.member_id: v
-        for v in poll.votes.select_related("item", "member__user__profile").prefetch_related("vote_items__item")
+        for v in poll.votes.select_related("item__shop", "member__user__profile").prefetch_related("vote_items__item__shop")
     }
+    custom_by_member: dict[int, list] = {}
+    for ci in poll.custom_items.select_related("member").order_by("created_at", "id"):
+        custom_by_member.setdefault(ci.member_id, []).append(ci)
 
     items = get_effective_items_for_poll(poll)
     item_counts: dict[int, int] = {it["id"]: 0 for it in items}
@@ -257,31 +403,25 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
     voted_count = 0
     for m in members:
         v = votes_by_member.get(m.id)
-        if v:
+        citems = custom_by_member.get(m.id, [])
+        labels: list[str] = []
+        if v and not v.is_skip:
+            order_entries = v.get_order_entries()
+            for it, q, _ns in order_entries:
+                if it.id in item_counts:
+                    item_counts[it.id] += q
+            labels.extend(_format_order_entry_label(it, q, ns) for it, q, ns in order_entries)
+        for ci in citems:
+            p_txt = f"Rs.{ci.unit_price}" if ci.unit_price is not None else "price TBD"
+            labels.append(f"{ci.name} × {ci.quantity} ({p_txt})")
+
+        has_voted = (v is not None) or bool(citems)
+        if has_voted:
             voted_count += 1
-            if v.is_skip:
-                choice_label = "Not today"
+            if labels:
+                choice_label = ", ".join(labels)
             else:
-                vis = list(v.vote_items.all())
-                if vis:
-                    parts = []
-                    for vi in vis:
-                        if vi.item_id in item_counts:
-                            item_counts[vi.item_id] += vi.quantity
-                            if vi.sugar_option == "with":
-                                item_with_sugar[vi.item_id] += vi.quantity
-                            else:
-                                item_without_sugar[vi.item_id] += vi.quantity
-                        sug_lbl = "with sugar" if vi.sugar_option == "with" else "no sugar"
-                        parts.append(f"{vi.item.name} × {vi.quantity} ({sug_lbl})" if vi.item.category in ("tea", "coffee") else f"{vi.item.name} × {vi.quantity}")
-                    choice_label = ", ".join(parts)
-                else:
-                    order_items = v.get_order_items()
-                    for it, q in order_items:
-                        if it.id in item_counts:
-                            item_counts[it.id] += q
-                            item_with_sugar[it.id] += q
-                    choice_label = ", ".join(f"{it.name} × {q}" for it, q in order_items) if order_items else "Not today"
+                choice_label = "Not today"
         else:
             choice_label = "Pending"
         prof = getattr(m.user, "profile", None)
@@ -290,34 +430,33 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
             {
                 "id": m.id,
                 "name": m.display_name,
-                "has_voted": v is not None,
-                "is_skip": bool(v and v.is_skip),
+                "has_voted": has_voted,
+                "is_skip": bool(v and v.is_skip and not citems),
                 "choice": choice_label,
                 "is_admin": m.is_owner,
+                "custom_items": [
+                    {
+                        "id": ci.id,
+                        "name": ci.name,
+                        "quantity": ci.quantity,
+                        "unit_price": str(ci.unit_price) if ci.unit_price is not None else None,
+                    }
+                    for ci in citems
+                ],
                 **av,
             }
         )
 
     order_summary = []
     for item in items:
-        c = item_counts.get(item["id"], 0)
-        ws = item_with_sugar.get(item["id"], 0)
-        wos = item_without_sugar.get(item["id"], 0)
-        item["count"] = c
-        item["with_sugar_count"] = ws
-        item["without_sugar_count"] = wos
-        if c > 0:
-            order_summary.append(
-                {
-                    "item_id": item["id"],
-                    "name": item["name"],
-                    "shop_name": item.get("shop_name", ""),
-                    "category": item.get("category", ""),
-                    "total": c,
-                    "with_sugar": ws,
-                    "without_sugar": wos,
-                }
-            )
+        item["count"] = item_counts.get(item["id"], 0)
+
+    order_summary = build_order_summary(
+        poll,
+        active_member_ids={m.id for m in members},
+        votes_by_member=votes_by_member,
+        custom_by_member=custom_by_member,
+    )
 
     pick_data = None
     pick = PayerPick.objects.select_related("member__user__profile").filter(poll=poll).first()
@@ -329,20 +468,8 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
             "spinner": pick.spinner_data,
         }
 
-    if poll.shop:
-        shop_label = poll.shop.name
-    else:
-        inc_names = list(
-            Shop.objects.filter(id__in=get_included_shop_ids_for_group(poll.group))
-            .order_by("name")
-            .values_list("name", flat=True)
-        )
-        if not inc_names:
-            shop_label = "No shop selected"
-        elif len(inc_names) == 1:
-            shop_label = inc_names[0]
-        else:
-            shop_label = f"{len(inc_names)} shops"
+    shop_names = get_poll_shop_names(poll)
+    shop_label = get_poll_shop_label(poll)
 
     started_by_name = ""
     if poll.started_by_id:
@@ -362,6 +489,7 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
             "date": poll.date.isoformat(),
             "status": poll.status,
             "shop_name": shop_label,
+            "shop_names": shop_names,
             "opens_at": poll.opens_at.isoformat(),
             "closes_at": eff_close.isoformat(),
             "auto_close_at": eff_close.isoformat(),
@@ -373,6 +501,7 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
         "voted_count": voted_count,
         "total_members": len(members),
         "payer_pick": pick_data,
+        "order_summary": order_summary,
     }
 
 
@@ -383,10 +512,15 @@ def make_upi_link_and_qr(upi_id: str, payee_name: str, amount: Decimal, note: st
         f"upi://pay?pa={quote(upi_id)}&pn={quote(payee_name)}"
         f"&am={amount:.2f}&cu=INR&tn={quote(note)}"
     )
-    qr = segno.make(upi_url, error="m")
-    buf = io.BytesIO()
-    qr.svg(buf, scale=4, border=2, xmldecl=False)
-    return upi_url, buf.getvalue().decode("utf-8")
+    svg_str = ""
+    try:
+        qr = segno.make(upi_url, error="m")
+        buf = io.BytesIO()
+        qr.save(buf, kind="svg", scale=4, border=2, xmldecl=False)
+        svg_str = buf.getvalue().decode("utf-8")
+    except Exception:
+        svg_str = ""
+    return upi_url, svg_str
 
 
 def compute_group_ledger(group: Group) -> list[dict[str, Any]]:

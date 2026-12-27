@@ -7,7 +7,7 @@
   <meta name="csrf-token" content="{{ csrf_token }}" />
   <title>{% block title %}ChaiRound · Whose round is it?{% endblock %}</title>
   <link rel="icon" href="{% static 'favicon.svg' %}" type="image/svg+xml" />
-  <link rel="stylesheet" href="{% static 'css/app.css' %}" />
+  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=20261224-1" />
   <script>
     (function(){
       var t = localStorage.getItem('chairound_theme') || 'system';
@@ -145,7 +145,7 @@
     </div>
   </div>
 
-  <script type="module" src="{% static 'js/app.js' %}"></script>
+  <script type="module" src="{% static 'js/app.js' %}?v=20261224-1"></script>
   {% block page_scripts %}{% endblock %}
   <script defer src="{% static 'vendor/alpine.min.js' %}"></script>
 </body>

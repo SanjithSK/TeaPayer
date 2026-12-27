@@ -188,6 +188,8 @@ def group_turns_page(request, code: str):
         return _login_redirect(request)
     group = _require_group_member(request, code)
     res = tea_views.fairness_api(request, code=code)
+    data = dict(res.data)
+    data["code"] = group.code
     return render(
         request,
         "tea/fairness.html",
@@ -195,7 +197,7 @@ def group_turns_page(request, code: str):
             "group": group,
             "user_groups": _user_groups(request.user),
             "dashboard_prefix": getattr(settings, "DASHBOARD_URL_PREFIX", "dashboard").strip("/"),
-            "initial_state": res.data,
+            "initial_state": data,
         },
     )
 

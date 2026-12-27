@@ -91,35 +91,83 @@
   <section class="retro-card stack-sm">
     <div class="row-between">
       <h2 class="text-lg font-bold" style="margin:0">Participants</h2>
-      <div class="row" x-show="(isPayer || isOwner) && !bill.all_settled">
-        <button type="button" class="retro-btn retro-btn-sm" @click="remind()">Remind pending</button>
-        <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="markAllPaid()">Mark all paid</button>
+      <div class="row">
+        <button type="button" class="retro-btn retro-btn-sm" @click="showAddCustom = !showAddCustom"
+                x-text="showAddCustom ? 'Close' : '+ Add extra item'"></button>
+        <template x-if="(isPayer || isOwner) && !bill.all_settled">
+          <div class="row">
+            <button type="button" class="retro-btn retro-btn-sm" @click="remind()">Remind pending</button>
+            <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="markAllPaid()">Mark all paid</button>
+          </div>
+        </template>
       </div>
     </div>
 
+    <form x-show="showAddCustom" x-cloak @submit.prevent="addCustomItem()" class="retro-ticket stack-sm">
+      <div class="text-sm font-bold">Add an extra item (one-time)</div>
+      <div class="text-xs muted">Price is optional — you or the payer can set or edit it later.</div>
+      <input x-model="customForm.name" required maxlength="80" placeholder="Item name (e.g. Bun Maska)" aria-label="Extra item name" class="retro-input" />
+      <div class="row" style="flex-wrap:wrap">
+        <input x-model="customForm.price" type="number" step="0.5" min="0.5" max="10000" placeholder="Price Rs. (optional)" aria-label="Extra item price" class="retro-input" style="flex:1;min-width:130px" />
+        <input x-model.number="customForm.quantity" type="number" min="1" max="5" aria-label="Extra item quantity" class="retro-input" style="width:76px;text-align:center" />
+        <button type="submit" :disabled="customBusy" class="retro-btn retro-btn-teal retro-btn-sm">Add to split</button>
+      </div>
+    </form>
+
     <div>
       <template x-for="ln in lines" :key="ln.id">
-        <div class="list-row">
-          <div class="row">
-            <img x-show="ln.avatar_url" :src="ln.avatar_url" :alt="ln.member_name" class="avatar-img" width="42" height="42" />
-            <span x-show="!ln.avatar_url" class="avatar-initial" style="width:42px;height:42px" :style="{ backgroundColor: ln.avatar_bg, color: ln.avatar_fg }" x-text="ln.initials"></span>
-            <div>
-              <div class="font-bold">
-                <span x-text="ln.member_name"></span>
-                <span x-show="ln.is_you" class="pill" style="margin-left:4px">You</span>
+        <div class="list-row" style="flex-direction:column;align-items:stretch;gap:8px">
+          <div class="row-between">
+            <div class="row">
+              <img x-show="ln.avatar_url" :src="ln.avatar_url" :alt="ln.member_name" class="avatar-img" width="42" height="42" />
+              <span x-show="!ln.avatar_url" class="avatar-initial" style="width:42px;height:42px" :style="{ backgroundColor: ln.avatar_bg, color: ln.avatar_fg }" x-text="ln.initials"></span>
+              <div>
+                <div class="font-bold">
+                  <span x-text="ln.member_name"></span>
+                  <span x-show="ln.is_you" class="pill" style="margin-left:4px">You</span>
+                  <span x-show="ln.has_unpriced_items" class="pill chip-pending" style="margin-left:4px;font-size:0.72rem;padding:2px 8px">Price TBD</span>
+                </div>
+                <div class="text-sm muted" x-text="ln.item_name + (ln.quantity > 1 ? ' × ' + ln.quantity : '')"></div>
               </div>
-              <div class="text-sm muted" x-text="ln.item_name + (ln.quantity > 1 ? ' × ' + ln.quantity : '')"></div>
+            </div>
+
+            <div class="row" style="gap:10px">
+              <strong x-text="'Rs.' + ln.amount"></strong>
+              <span class="pill"
+                    :class="ln.is_payer || ln.status === 'confirmed' ? 'chip-open' : (ln.status === 'requested' ? 'chip-requested' : 'chip-pending')"
+                    x-text="ln.is_payer ? 'Paying' : (ln.status === 'confirmed' ? '✓ Paid' : (ln.status === 'requested' ? 'Says paid' : 'Pending'))"></span>
+              <button type="button" x-show="(isPayer || isOwner) && !ln.is_payer && ln.status === 'pending'"
+                      class="retro-btn retro-btn-sm" @click="lineAction(ln.id, 'mark-paid', { method: 'Cash' })">Mark paid</button>
+              <button type="button" x-show="ln.can_undo" class="retro-btn-link text-sm" @click="lineAction(ln.id, 'undo')">Undo</button>
             </div>
           </div>
 
-          <div class="row" style="gap:10px">
-            <strong x-text="'Rs.' + ln.amount"></strong>
-            <span class="pill"
-                  :class="ln.is_payer || ln.status === 'confirmed' ? 'chip-open' : (ln.status === 'requested' ? 'chip-requested' : 'chip-pending')"
-                  x-text="ln.is_payer ? 'Paying' : (ln.status === 'confirmed' ? '✓ Paid' : (ln.status === 'requested' ? 'Says paid' : 'Pending'))"></span>
-            <button type="button" x-show="(isPayer || isOwner) && !ln.is_payer && ln.status === 'pending'"
-                    class="retro-btn retro-btn-sm" @click="lineAction(ln.id, 'mark-paid', { method: 'Cash' })">Mark paid</button>
-            <button type="button" x-show="ln.can_undo" class="retro-btn-link text-sm" @click="lineAction(ln.id, 'undo')">Undo</button>
+          <div x-show="(ln.custom_items || []).length > 0" class="stack-sm" style="padding-left:4px">
+            <template x-for="ci in ln.custom_items" :key="ci.id">
+              <div class="retro-ticket row-between" style="padding:8px 12px">
+                <div class="text-sm">
+                  <strong x-text="ci.name + ' × ' + ci.quantity"></strong>
+                  <span class="muted" style="margin-left:6px" x-text="ci.unit_price ? ('Rs.' + ci.unit_price + ' each') : 'Price TBD'"></span>
+                </div>
+                <div class="row" x-show="ln.can_edit_custom">
+                  <template x-if="editingCustomId === ci.id">
+                    <div class="row" style="gap:6px">
+                      <input type="number" step="0.5" min="0.5" max="10000" x-model="editingPrice" placeholder="Rs." aria-label="Unit price"
+                             class="retro-input" style="width:92px;min-height:36px;padding:4px 8px" />
+                      <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" style="min-height:36px;padding:4px 10px" @click="saveCustomPrice(ci)">Save</button>
+                      <button type="button" class="retro-btn-link text-xs" style="min-height:36px" @click="editingCustomId = null">Cancel</button>
+                    </div>
+                  </template>
+                  <template x-if="editingCustomId !== ci.id">
+                    <div class="row" style="gap:8px">
+                      <button type="button" class="retro-btn retro-btn-sm" style="min-height:36px;padding:4px 10px"
+                              @click="startEditPrice(ci)" x-text="ci.unit_price ? 'Edit price' : 'Set price'"></button>
+                      <button type="button" class="retro-btn-link text-xs" style="min-height:36px;color:var(--red)" @click="removeCustomItem(ci)">Remove</button>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
           </div>
         </div>
       </template>
@@ -145,5 +193,5 @@
 {% endblock %}
 
 {% block page_scripts %}
-<script type="module" src="{% static 'js/pages/split.js' %}"></script>
+<script type="module" src="{% static 'js/pages/split.js' %}?v=20261224-2"></script>
 {% endblock %}

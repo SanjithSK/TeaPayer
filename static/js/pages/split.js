@@ -7,6 +7,11 @@ document.addEventListener('alpine:init', () => {
     const init = readPageState();
     return {
       data: init,
+      showAddCustom: false,
+      customForm: { name: '', quantity: 1, price: '' },
+      customBusy: false,
+      editingCustomId: null,
+      editingPrice: '',
       _closeWs: null,
       init() {
         const code = this.bill.group_code;
@@ -78,6 +83,64 @@ document.addEventListener('alpine:init', () => {
           pushToast(`Sent ${res.reminded} reminder(s)`, 'success');
         } catch (e) {
           pushToast(e instanceof ApiError ? e.message : 'Could not send reminders', 'error');
+        }
+      },
+      async addCustomItem() {
+        const name = (this.customForm.name || '').trim();
+        if (!name) return;
+        this.customBusy = true;
+        try {
+          this.data = await apiFetch(`/api/v1/bills/${this.bill.id}/custom-items/`, {
+            method: 'POST',
+            body: JSON.stringify({
+              name,
+              quantity: Number(this.customForm.quantity) || 1,
+              price: this.customForm.price === '' ? null : this.customForm.price,
+            }),
+          });
+          this.customForm = { name: '', quantity: 1, price: '' };
+          this.showAddCustom = false;
+          pushToast('Extra item added!', 'success');
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : 'Could not add item', 'error');
+        } finally {
+          this.customBusy = false;
+        }
+      },
+      startEditPrice(ci) {
+        this.editingCustomId = ci.id;
+        this.editingPrice = ci.unit_price || '';
+      },
+      async saveCustomPrice(ci) {
+        try {
+          this.data = await apiFetch(`/api/v1/bills/${this.bill.id}/custom-items/${ci.id}/`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              price: this.editingPrice === '' ? null : this.editingPrice,
+            }),
+          });
+          this.editingCustomId = null;
+          this.editingPrice = '';
+          pushToast('Price updated!', 'success');
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : 'Could not update price', 'error');
+        }
+      },
+      async removeCustomItem(ci) {
+        const ok = await openConfirm({
+          title: `Remove ${ci.name}?`,
+          description: 'This updates the split amount right away.',
+          confirmLabel: 'Remove',
+          destructive: true,
+        });
+        if (!ok) return;
+        try {
+          this.data = await apiFetch(`/api/v1/bills/${this.bill.id}/custom-items/${ci.id}/`, {
+            method: 'DELETE',
+          });
+          pushToast('Item removed', 'success');
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : 'Could not remove item', 'error');
         }
       },
     };

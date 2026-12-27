@@ -98,19 +98,55 @@ def start_poll_now_api(request, code: str):
     counts_toward_rotation = bool(request.data.get("counts_toward_rotation", True))
 
     raw_shops = request.data.get("shops")
-    if isinstance(raw_shops, list) and len(raw_shops) > 0:
+    has_visible_shops = Shop.objects.visible_to(group).exists()
+    if isinstance(raw_shops, list):
+        if len(raw_shops) == 0 and has_visible_shops:
+            return Response(
+                {
+                    "code": "validation_error",
+                    "detail": "Please select at least one shop for this poll.",
+                    "fields": {"shops": ["Select at least one shop."]},
+                },
+                status=400,
+            )
         valid_shop_ids = set(Shop.objects.visible_to(group).values_list("id", flat=True))
-        manual_shop_ids = [int(s) for s in raw_shops if str(s).isdigit() and int(s) in valid_shop_ids]
+        manual_shop_ids = list(
+            dict.fromkeys(int(s) for s in raw_shops if str(s).isdigit() and int(s) in valid_shop_ids)
+        )
+        if len(manual_shop_ids) == 0 and has_visible_shops:
+            return Response(
+                {
+                    "code": "validation_error",
+                    "detail": "Selected shop(s) are not available for this group.",
+                    "fields": {"shops": ["Select a valid shop."]},
+                },
+                status=400,
+            )
     else:
         manual_shop_ids = []
 
     raw_items = request.data.get("items")
     if isinstance(raw_items, list) and len(raw_items) > 0:
-        valid_item_ids = set(Item.objects.visible_to(group).values_list("id", flat=True))
-        manual_item_ids = [int(i) for i in raw_items if str(i).isdigit() and int(i) in valid_item_ids]
+        item_qs = Item.objects.visible_to(group).filter(active=True)
+        if manual_shop_ids:
+            item_qs = item_qs.filter(shop_id__in=manual_shop_ids)
+        valid_item_ids = set(item_qs.values_list("id", flat=True))
+        manual_item_ids = list(
+            dict.fromkeys(int(i) for i in raw_items if str(i).isdigit() and int(i) in valid_item_ids)
+        )
+        if len(manual_item_ids) == 0:
+            return Response(
+                {
+                    "code": "validation_error",
+                    "detail": "Please select at least one valid item for the chosen shop(s).",
+                    "fields": {"items": ["Select at least one item."]},
+                },
+                status=400,
+            )
     else:
         manual_item_ids = []
 
+    single_shop_id = manual_shop_ids[0] if len(manual_shop_ids) == 1 else None
     closes_at = _compute_closes_at(duration)
     poll = Poll.objects.create(
         group=group,
@@ -122,7 +158,7 @@ def start_poll_now_api(request, code: str):
         manual_shop_ids=manual_shop_ids,
         manual_item_ids=manual_item_ids,
         date=today,
-        shop=None,
+        shop_id=single_shop_id,
         status=Poll.Status.OPEN,
         opens_at=now_local,
         closes_at=closes_at,
