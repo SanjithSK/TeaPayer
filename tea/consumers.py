@@ -43,15 +43,22 @@ class GroupPollConsumer(AsyncWebsocketConsumer):
             pass
 
     async def broadcast_poll_state(self, event):
-        await self.send(text_data=json.dumps({"type": "poll_state", "state": event["state"]}))
+        await self.send(text_data=json.dumps({
+            "type": "poll_state",
+            "poll_id": event.get("poll_id"),
+            "state": event["state"],
+        }))
 
     async def broadcast_payer_picked(self, event):
         await self.send(
             text_data=json.dumps(
                 {
                     "type": "payer_picked",
+                    "poll_id": event.get("poll_id"),
+                    "event": event.get("event", "payer_picked"),
                     "state": event["state"],
                     "pick": event["pick"],
+                    "spinner": event["pick"].get("spinner") if isinstance(event.get("pick"), dict) else None,
                 }
             )
         )

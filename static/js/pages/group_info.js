@@ -1,5 +1,5 @@
 import { apiFetch, ApiError } from '../api.js';
-import { readPageState, pushToast, openConfirm } from '../ui.js';
+import { readPageState, pushToast, openConfirm, copyText } from '../ui.js';
 
 document.addEventListener('alpine:init', () => {
   window.Alpine.data('groupInfoPage', () => {
@@ -8,6 +8,31 @@ document.addEventListener('alpine:init', () => {
       info: init,
       search: '',
       selectedMember: null,
+      copiedCode: false,
+      copiedLink: false,
+      get inviteUrl() {
+        return `${window.location.origin}/?join=${this.info.invite_code || ''}`;
+      },
+      async copyInviteCode() {
+        try {
+          await copyText(this.info.invite_code || '');
+          this.copiedCode = true;
+          pushToast('Invite code copied!', 'success');
+          setTimeout(() => (this.copiedCode = false), 2000);
+        } catch {
+          pushToast('Could not copy invite code', 'error');
+        }
+      },
+      async copyInviteLink() {
+        try {
+          await copyText(this.inviteUrl);
+          this.copiedLink = true;
+          pushToast('Invite link copied!', 'success');
+          setTimeout(() => (this.copiedLink = false), 2000);
+        } catch {
+          pushToast('Could not copy invite link', 'error');
+        }
+      },
       get filteredMembers() {
         const q = this.search.trim().toLowerCase();
         const list = this.info.members || [];

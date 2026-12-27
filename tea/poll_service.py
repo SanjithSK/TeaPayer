@@ -13,6 +13,7 @@ from django.utils import timezone
 from core.email_service import queue_email
 from .billing import generate_bill_for_poll
 from .models import (
+    BEVERAGE_CATEGORIES,
     Bill,
     Group,
     GroupHiddenItem,
@@ -103,7 +104,7 @@ def get_effective_items_for_poll(poll: Poll) -> list[dict[str, Any]]:
                 "shop_name": item.shop.name,
                 "category": item.get_category_display(),
                 "category_code": item.category,
-                "has_sugar_option": item.category in (Item.Category.TEA, Item.Category.COFFEE),
+                "has_sugar_option": item.category in BEVERAGE_CATEGORIES,
                 "price": str(eff_price),
                 "common_price": str(item.price),
                 "is_overridden": item.id in price_overrides,
@@ -127,8 +128,43 @@ def should_create_poll_for_schedule(schedule: PollSchedule, target_date) -> bool
     return True
 
 
+def broadcast_poll_ws(poll: Poll, pick: PayerPick | None = None, event_name: str = "") -> None:
+    """Broadcast live poll state or payer-picked spinner event to all connected group members."""
+    try:
+        from asgiref.sync import async_to_sync
+        from channels.layers import get_channel_layer
+        layer = get_channel_layer()
+        if not layer:
+            return
+        state = build_poll_state(poll)
+        ws_group = f"tea_group_{poll.group.code.upper()}"
+        if pick is not None:
+            async_to_sync(layer.group_send)(
+                ws_group,
+                {
+                    "type": "broadcast_payer_picked",
+                    "poll_id": poll.id,
+                    "event": event_name or "payer_picked",
+                    "state": state,
+                    "pick": {
+                        "member_id": pick.member_id,
+                        "name": pick.member.display_name,
+                        "kind": pick.get_kind_display(),
+                        "spinner": pick.spinner_data,
+                    },
+                },
+            )
+        else:
+            async_to_sync(layer.group_send)(
+                ws_group,
+                {"type": "broadcast_poll_state", "poll_id": poll.id, "state": state},
+            )
+    except Exception:
+        pass
+
+
 def create_poll_for_schedule(schedule: PollSchedule, target_date=None) -> tuple[Poll | None, bool]:
-    """Idempotently create a Poll for `(schedule, target_date)`."""
+    """Idempotently create a Poll for `(schedule, target_date)` and pick its payer immediately."""
     tz = timezone.get_current_timezone()
     if target_date is None:
         target_date = timezone.localdate()
@@ -161,6 +197,9 @@ def create_poll_for_schedule(schedule: PollSchedule, target_date=None) -> tuple[
                 "auto_close_at": closes_at,
             },
         )
+    if created and poll:
+        pick = pick_payer_for_poll(poll)
+        broadcast_poll_ws(poll, pick=pick, event_name="poll.started")
     return poll, created
 
 
@@ -240,7 +279,7 @@ def close_poll_and_finalize(poll: Poll) -> tuple[PayerPick | None, Bill | None]:
 
 
 def _format_order_entry_label(item: Item, qty: int, without_sugar_qty: int) -> str:
-    is_drink = item.category in (Item.Category.TEA, Item.Category.COFFEE)
+    is_drink = item.category in BEVERAGE_CATEGORIES
     if not is_drink or without_sugar_qty <= 0:
         return f"{item.name} × {qty}"
     if without_sugar_qty >= qty:
@@ -265,8 +304,9 @@ def build_order_summary(
     cat_order = {
         Item.Category.TEA: 0,
         Item.Category.COFFEE: 1,
-        Item.Category.SNACKS: 2,
-        Item.Category.OTHER: 3,
+        Item.Category.BEVERAGE: 2,
+        Item.Category.SNACKS: 3,
+        Item.Category.OTHER: 4,
     }
     custom_by_member = custom_by_member or {}
 
@@ -278,7 +318,7 @@ def build_order_summary(
             continue
         people_ordering += 1
         for it, qty, ns_qty in entries:
-            is_drink = it.category in (Item.Category.TEA, Item.Category.COFFEE)
+            is_drink = it.category in BEVERAGE_CATEGORIES
             bkey = f"item:{it.id}"
             b = buckets.get(bkey)
             if not b:

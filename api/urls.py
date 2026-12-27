@@ -1,5 +1,5 @@
 from django.urls import path
-from . import auth_views, poll_mgmt_views, split_views, superadmin_views, tea_views
+from . import auth_views, poll_mgmt_views, split_views, superadmin_views, tea_views, timeline_views
 
 urlpatterns = [
     # Auth
@@ -26,6 +26,8 @@ urlpatterns = [
     # Group image & v2 Dues
     path("groups/<str:code>/image/", split_views.group_image_api, name="api_group_image"),
     path("groups/<str:code>/dues/", split_views.group_dues_v2_api, name="api_group_dues_v2"),
+    path("groups/<str:code>/timeline/", timeline_views.group_timeline_api, name="api_group_timeline"),
+    path("groups/<str:code>/my-dues/", timeline_views.group_my_dues_api, name="api_group_my_dues"),
     # Home & Groups
     path("home/", tea_views.home_api_view, name="api_home"),
     path("groups/", tea_views.groups_list_create_api, name="api_groups"),

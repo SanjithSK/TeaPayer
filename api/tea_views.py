@@ -23,6 +23,7 @@ from core.utils import generate_room_code, is_rate_limited, sanitize_text
 from tea.billing import generate_bill_for_poll
 from tea.models import (
     AuditLog,
+    BEVERAGE_CATEGORIES,
     Bill,
     BillLine,
     CatalogSuggestion,
@@ -200,10 +201,47 @@ def home_api_view(request):
             }
         )
 
-    groups_data = [
-        {"code": m.group.code, "name": m.group.name, "role": m.role}
-        for m in memberships
-    ]
+    from .timeline_views import compute_my_pending_dues
+    groups_data = []
+    for m in memberships:
+        g = m.group
+        latest_poll = (
+            Poll.objects.filter(group=g, deleted_at__isnull=True)
+            .select_related("schedule")
+            .order_by("-date", "-opens_at", "-id")
+            .first()
+        )
+        latest_pick = (
+            PayerPick.objects.filter(poll=latest_poll).select_related("member__user__profile").first()
+            if latest_poll
+            else None
+        )
+        dues = compute_my_pending_dues(g, m)
+        groups_data.append(
+            {
+                "code": g.code,
+                "name": g.name,
+                "role": m.role,
+                "is_admin": m.is_owner,
+                "member_count": g.memberships.filter(active=True).count(),
+                **g.get_image_payload(),
+                "pending_dues_amount": dues["total_i_owe"],
+                "pending_dues_count": dues["unpaid_poll_count"],
+                "latest_poll": (
+                    {
+                        "id": latest_poll.id,
+                        "title": latest_poll.display_title,
+                        "status": latest_poll.status,
+                        "date": latest_poll.date.isoformat(),
+                        "opens_at": latest_poll.opens_at.isoformat(),
+                        "closes_at": (latest_poll.auto_close_at or latest_poll.closes_at).isoformat(),
+                        "payer_name": latest_pick.member.display_name if latest_pick else "",
+                    }
+                    if latest_poll
+                    else None
+                ),
+            }
+        )
     return Response({"announcements": announcements, "poll_cards": poll_cards, "groups": groups_data})
 
 
@@ -464,10 +502,10 @@ def group_today_api(request, code: str):
                             f"{it.name} × {q}"
                             + (
                                 " (no sugar)"
-                                if it.category in (Item.Category.TEA, Item.Category.COFFEE) and ns >= q
+                                if it.category in BEVERAGE_CATEGORIES and ns >= q
                                 else (
                                     f" ({ns} no sugar)"
-                                    if it.category in (Item.Category.TEA, Item.Category.COFFEE) and ns > 0
+                                    if it.category in BEVERAGE_CATEGORIES and ns > 0
                                     else ""
                                 )
                             )
@@ -506,6 +544,16 @@ def cast_vote_api(request, code: str, poll_id: int):
     choice = str(request.data.get("choice", ""))
 
     if choice == "skip":
+        pick = PayerPick.objects.filter(poll=poll).first()
+        if pick and pick.member_id == membership.id:
+            return Response(
+                {
+                    "code": "payer_cannot_skip",
+                    "detail": "You are the payer for this poll and cannot mark Not today. Ask the group admin to mark you paid offline and re-spin.",
+                    "fields": {},
+                },
+                status=400,
+            )
         vote, _ = Vote.objects.update_or_create(
             poll=poll, member=membership, defaults={"item": None, "quantity": 1, "is_skip": True}
         )
@@ -515,7 +563,7 @@ def cast_vote_api(request, code: str, poll_id: int):
             Vote.objects.filter(poll=poll, member=membership).delete()
         else:
             valid_ids = {it["id"] for it in get_effective_items_for_poll(poll)}
-            parsed: list[tuple[Item, int, str]] = []
+            parsed: list[tuple[Item, int, str, int]] = []
             seen_ids: set[int] = set()
             for entry in items_payload:
                 try:
@@ -533,8 +581,14 @@ def cast_vote_api(request, code: str, poll_id: int):
                     return Response({"code": "invalid_item", "detail": "Item is not available in this poll.", "fields": {}}, status=400)
                 if iid not in seen_ids:
                     seen_ids.add(iid)
-                    parsed.append((Item.objects.get(id=iid), q, sug))
-            first_item, first_qty, _ = parsed[0]
+                    it_obj = Item.objects.get(id=iid)
+                    if it_obj.category not in BEVERAGE_CATEGORIES:
+                        ns = 0
+                        sug = VoteItem.SugarOption.WITH
+                    elif ns >= q and q > 0:
+                        sug = VoteItem.SugarOption.WITHOUT
+                    parsed.append((it_obj, q, sug, ns))
+            first_item, first_qty, _, _ = parsed[0]
             vote, _ = Vote.objects.update_or_create(
                 poll=poll,
                 member=membership,
@@ -542,7 +596,10 @@ def cast_vote_api(request, code: str, poll_id: int):
             )
             vote.vote_items.all().delete()
             VoteItem.objects.bulk_create(
-                [VoteItem(vote=vote, item=it, quantity=q, sugar_option=sug) for it, q, sug in parsed]
+                [
+                    VoteItem(vote=vote, item=it, quantity=q, sugar_option=sug, without_sugar_qty=ns)
+                    for it, q, sug, ns in parsed
+                ]
             )
     else:
         try:
@@ -555,7 +612,7 @@ def cast_vote_api(request, code: str, poll_id: int):
         if item_id not in valid_ids:
             return Response({"code": "invalid_item", "detail": "Item is not available in this poll.", "fields": {}}, status=400)
         item = Item.objects.get(id=item_id)
-        if item.category not in (Item.Category.TEA, Item.Category.COFFEE):
+        if item.category not in BEVERAGE_CATEGORIES:
             ns = 0
         vote, _ = Vote.objects.update_or_create(
             poll=poll, member=membership, defaults={"item": item, "quantity": qty, "is_skip": False}
@@ -720,7 +777,10 @@ def poll_open_api(request, code: str):
         defaults={"group": group, "shop": schedule.default_shop or group.default_shop, "status": Poll.Status.OPEN, "opens_at": now, "closes_at": close_dt},
     )
     if created:
+        pick = pick_payer_for_poll(poll)
         notify_poll_opened(poll)
+        if pick:
+            _broadcast_poll(poll, pick=pick)
     return Response({"poll_id": poll.id, "poll_state": build_poll_state(poll)})
 
 
@@ -730,9 +790,12 @@ def poll_open_api(request, code: str):
 def poll_close_api(request, code: str, poll_id: int):
     group = request.tea_group
     poll = get_object_or_404(Poll, id=poll_id, group=group)
+    had_pick = PayerPick.objects.filter(poll=poll).exists()
     pick, _ = close_poll_and_finalize(poll)
-    if pick:
+    if pick and not had_pick:
         _broadcast_poll(poll, pick=pick)
+    else:
+        _broadcast_poll(poll)
     return Response({"poll_state": build_poll_state(poll)})
 
 
@@ -796,8 +859,8 @@ def poll_nudge_api(request, code: str, poll_id: int):
 @permission_classes([IsAuthenticated, IsGroupAdmin])
 def poll_repick_api(request, code: str, poll_id: int):
     group = request.tea_group
-    poll = get_object_or_404(Poll, id=poll_id, group=group, status=Poll.Status.CLOSED)
-    mode = request.data.get("mode", "mark_absent")
+    poll = get_object_or_404(Poll, id=poll_id, group=group, deleted_at__isnull=True)
+    mode = request.data.get("mode", "paid_offline")
     reason = sanitize_text(request.data.get("reason", ""), max_length=200)
     raw_offline_date = (request.data.get("offline_date") or "").strip()
     offline_date = None
@@ -817,7 +880,7 @@ def poll_repick_api(request, code: str, poll_id: int):
                 bill.delete()
             PayerPick.objects.filter(poll=poll).delete()
             pick = pick_payer_for_poll(poll, manual_member=target, actor=request.user, reason=reason)
-            if pick:
+            if pick and poll.status == Poll.Status.CLOSED:
                 generate_bill_for_poll(poll)
             AuditLog.objects.create(group=group, actor=request.user, action="manual_payer", detail=f"Payer={target.display_name}, reason={reason}")
         else:
@@ -1371,6 +1434,8 @@ def group_info_api(request, code: str):
             "created_at": group.created_at.isoformat(),
             "created_by": creator_payload,
             "is_admin": me.is_owner,
+            "invite_code": group.invite_code,
+            "invite_enabled": group.invite_enabled,
             "members": [
                 {
                     "id": m.id,

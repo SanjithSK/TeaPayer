@@ -3,552 +3,419 @@
 {% block title %}{{ group.name }} · ChaiRound{% endblock %}
 
 {% block content %}
-{% include "tea/_group_nav.html" with active_tab="today" %}
 {{ initial_state|json_script:"page-state" }}
 
-<div class="stack" x-data="pollPage">
-  <div class="retro-card" x-show="!wsConnected" x-cloak style="background:var(--tomato);color:#FFF8E7;font-weight:700" role="alert">
-    Live connection lost — reconnecting...
+<div x-data="groupChatPage" class="stack-sm">
+  <!-- Hidden file input for admin group icon update -->
+  <input type="file" x-ref="groupIconInput" accept="image/jpeg,image/png,image/webp" style="display:none" @change="onGroupIconSelected($event)" />
+
+  <div class="wa-shell">
+    <!-- WhatsApp-style sticky group header -->
+    <div class="wa-header">
+      <a href="/" class="wa-icon-btn" aria-label="Back to groups" title="Back to groups">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </a>
+
+      <button type="button" class="wa-header-icon"
+              :title="isAdmin ? 'Click to update group icon' : state.group.name"
+              @click="isAdmin ? triggerGroupIconPicker() : (window.location.href = '/groups/' + code + '/info/')">
+        <template x-if="state.group.image_url">
+          <img :src="state.group.image_url" :alt="state.group.name" />
+        </template>
+        <template x-if="!state.group.image_url">
+          <svg width="20" height="20"><use href="#icon-coffee"/></svg>
+        </template>
+      </button>
+
+      <a :href="'/groups/' + code + '/info/'" style="flex:1;min-width:0;text-decoration:none;color:inherit">
+        <div class="wa-chat-name" x-text="state.group.name"></div>
+        <div class="text-xs muted" x-text="memberCountText"></div>
+      </a>
+
+      <a :href="'/groups/' + code + '/menu/'" class="wa-icon-btn" title="Menu" aria-label="Menu">
+        <svg width="18" height="18"><use href="#icon-menu"/></svg>
+      </a>
+      <a :href="'/groups/' + code + '/turns/'" class="wa-icon-btn" title="Turn order" aria-label="Turn order">
+        <svg width="18" height="18"><use href="#icon-turns"/></svg>
+      </a>
+      <a :href="'/groups/' + code + '/more/'" class="wa-icon-btn" title="More" aria-label="More">
+        <svg width="18" height="18"><use href="#icon-more"/></svg>
+      </a>
+    </div>
+
+    <!-- Reconnecting banner (debounced in ws.js) -->
+    <div x-show="!wsConnected" x-cloak style="background:var(--tomato);color:#FFF8E7;font-weight:700;padding:6px 12px;font-size:0.85rem;text-align:center" role="alert">
+      Live connection lost — reconnecting...
+    </div>
+
+    <!-- Pinned Pending Dues Bar (click to see all unpaid polls in this group) -->
+    <button type="button" class="wa-dues-bar" x-show="pendingDues.unpaid_poll_count > 0" x-cloak @click="openDuesModal()">
+      <span>
+        Pending dues: <strong x-text="'Rs.' + formatAmt(pendingDues.total_i_owe)"></strong>
+        <span x-text="' (' + pendingDues.unpaid_poll_count + ' unpaid poll' + (pendingDues.unpaid_poll_count === 1 ? '' : 's') + ')'"></span>
+      </span>
+      <span style="text-decoration:underline;white-space:nowrap">View →</span>
+    </button>
+
+    <!-- Scrollable WhatsApp-style poll timeline -->
+    <div class="wa-messages" x-ref="scrollBox" @scroll="onScroll($event)">
+      <!-- Load earlier polls trigger -->
+      <div style="text-align:center;padding:4px 0" x-show="hasMore || loadingMore" x-cloak>
+        <button type="button" class="retro-btn retro-btn-sm" :disabled="loadingMore" @click="loadMorePolls()" x-text="loadingMore ? 'Loading earlier polls...' : '↑ Load earlier polls'"></button>
+      </div>
+
+      <!-- Empty state when no polls exist yet -->
+      <div class="empty-state" x-show="!loadingMore && polls.length === 0" style="margin:auto">
+        <svg width="52" height="52" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect x="14" y="24" width="30" height="24" rx="8" fill="#FBF1DD" stroke="#7A4A2B" stroke-width="2.5"/>
+          <path d="M44 29h4a6 6 0 0 1 0 12h-4" stroke="#7A4A2B" stroke-width="2.5" stroke-linecap="round"/>
+          <path d="M22 18c0-3 3-3 3-6M30 18c0-3 3-3 3-6" stroke="#E2672B" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+        <div class="font-bold">No polls yet</div>
+        <p class="text-sm muted" style="margin:0">
+          <span x-show="isAdmin">Tap "Start a poll" below to spin for a payer and take orders.</span>
+          <span x-show="!isAdmin">Waiting for the group admin to start a poll.</span>
+        </p>
+      </div>
+
+      <!-- Poll bubbles (oldest -> newest, latest at the bottom) -->
+      <template x-for="(p, idx) in polls" :key="p.id">
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <!-- Date divider -->
+          <div class="wa-date-chip" x-show="idx === 0 || polls[idx - 1].date !== p.date" x-text="formatDateChip(p.date)"></div>
+
+          <article class="wa-poll-bubble" :class="p.status === 'open' && 'is-open'" :id="'poll-card-' + p.id">
+            <!-- Poll bubble top row (click to expand/shrink) -->
+            <div class="row-between" style="gap:6px;cursor:pointer" @click="togglePollExpand(p)">
+              <div style="flex:1;min-width:0">
+                <div class="row" style="gap:6px;flex-wrap:wrap">
+                  <strong class="text-lg" x-text="p.title"></strong>
+                  <span class="pill" style="font-size:0.72rem;padding:2px 8px"
+                        :class="p.status === 'open' ? 'chip-open' : 'chip-closed'"
+                        x-text="p.status === 'open' ? 'Open' : (p.status === 'skipped' ? 'Cancelled' : 'Closed')"></span>
+                  <span class="wa-dues-pill" x-show="!isPollExpanded(p) && p.bill?.is_unpaid_by_me">Unpaid</span>
+                </div>
+                <div class="text-xs muted" style="margin-top:2px">
+                  <span x-text="p.status === 'open' ? (fmtRel(p.closes_at) + ' · closes ' + fmt12(p.closes_at)) : ('Closed ' + fmt12(p.closes_at))"></span>
+                  <span x-show="p.payer" x-text="' · ' + (p.payer?.is_me ? 'You pay' : p.payer?.name + ' pays')"></span>
+                  <span x-show="p.shop_name && p.shop_name !== 'No shop selected' && isPollExpanded(p)" x-text="' · ' + p.shop_name"></span>
+                  <span x-show="!isPollExpanded(p) && p.bill" x-text="' · Rs.' + formatAmt(p.bill.total_amount)"></span>
+                </div>
+              </div>
+              <div class="row" style="gap:2px;position:relative" @click.stop>
+                <div x-show="isAdmin" @click.outside="if (openMenuPollId === p.id) openMenuPollId = null" style="position:relative">
+                  <button type="button" class="wa-icon-btn" @click="openMenuPollId = openMenuPollId === p.id ? null : p.id"
+                          title="Poll options" aria-label="Poll options">
+                    <svg width="16" height="16"><use href="#icon-more"/></svg>
+                  </button>
+                  <div class="retro-card menu-dropdown" x-show="openMenuPollId === p.id" x-cloak
+                       style="position:absolute;right:0;top:100%;min-width:190px;z-index:40;padding:6px">
+                    <a :href="'https://wa.me/?text=' + encodeURIComponent(state.group.name + ' · ' + p.title + ': ' + window.location.origin + '/groups/' + code + '/')"
+                       target="_blank" rel="noopener noreferrer" class="menu-item" @click="openMenuPollId = null">
+                      <svg width="15" height="15"><use href="#icon-share"/></svg> Share on WhatsApp
+                    </a>
+                    <button type="button" class="menu-item" x-show="p.status === 'open'"
+                            @click="openMenuPollId = null; extendPoll(p)">
+                      <svg width="15" height="15"><use href="#icon-clock"/></svg> Give 15 more min
+                    </button>
+                    <button type="button" class="menu-item" x-show="p.status === 'open'"
+                            @click="openMenuPollId = null; closePoll(p)">
+                      <svg width="15" height="15"><use href="#icon-check"/></svg> Close & bill
+                    </button>
+                    <button type="button" class="menu-item" x-show="p.payer && (!p.bill || !p.bill.is_locked)"
+                            @click="openMenuPollId = null; markPayerPaidOfflineAndRespin(p)">
+                      <svg width="15" height="15"><use href="#icon-turns"/></svg> Paid offline · Re-spin
+                    </button>
+                    <a x-show="p.bill" :href="'/bills/' + p.bill?.id + '/split/'" class="menu-item" @click="openMenuPollId = null">
+                      <svg width="15" height="15"><use href="#icon-dues"/></svg> Open split
+                    </a>
+                    <div style="border-top:1px solid var(--border-color);margin:4px 0"></div>
+                    <button type="button" class="menu-item" style="color:var(--tomato);font-weight:700"
+                            @click="openMenuPollId = null; openDeleteModal(p)">
+                      ✕ Delete poll
+                    </button>
+                  </div>
+                </div>
+                <a x-show="!isAdmin && isPollExpanded(p)" :href="'https://wa.me/?text=' + encodeURIComponent(state.group.name + ' · ' + p.title + ': ' + window.location.origin + '/groups/' + code + '/')"
+                   target="_blank" rel="noopener noreferrer" class="wa-icon-btn" title="Share on WhatsApp" aria-label="Share on WhatsApp">
+                  <svg width="16" height="16"><use href="#icon-share"/></svg>
+                </a>
+                <button type="button" class="wa-icon-btn" @click="togglePollExpand(p)"
+                        :title="isPollExpanded(p) ? 'Shrink poll' : 'Expand poll'"
+                        :aria-label="isPollExpanded(p) ? 'Shrink poll' : 'Expand poll'">
+                  <span style="font-size:0.95rem;font-weight:700" x-text="isPollExpanded(p) ? '▴' : '▾'"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Collapsible Poll Body -->
+            <div x-show="isPollExpanded(p)" x-cloak class="stack-sm">
+
+            <!-- Selected Payer strip (chosen live at poll creation!) -->
+            <div class="wa-payer-strip" x-show="p.payer">
+              <div class="row" style="gap:8px">
+                <span class="avatar-circle avatar-sm" style="overflow:hidden;padding:0;width:30px;height:30px">
+                  <template x-if="p.payer?.avatar_url">
+                    <img :src="p.payer.avatar_url" :alt="p.payer.name" style="width:100%;height:100%;object-fit:cover" />
+                  </template>
+                  <template x-if="!p.payer?.avatar_url">
+                    <span x-text="(p.payer?.name || '?').slice(0,1).toUpperCase()"></span>
+                  </template>
+                </span>
+                <div>
+                  <div class="text-sm font-bold" x-text="(p.payer?.is_me ? 'You pay today!' : (p.payer?.name + ' pays today'))"></div>
+                  <div class="text-xs muted" x-text="p.payer?.is_me && p.status === 'open' ? 'As payer, you cannot mark Not today.' : (p.payer?.kind || 'Picked')"></div>
+                </div>
+              </div>
+              <button type="button" class="retro-btn retro-btn-sm" style="min-height:36px;padding:4px 10px;font-size:0.78rem"
+                      x-show="isAdmin && (!p.bill || !p.bill.is_locked)"
+                      @click="markPayerPaidOfflineAndRespin(p)">
+                Paid offline · Re-spin
+              </button>
+            </div>
+
+            <!-- OPEN POLL: inline tap-to-order -->
+            <template x-if="p.status === 'open'">
+              <div class="stack-sm">
+                <div class="wa-item-grid" x-show="p.items && p.items.length > 0">
+                  <template x-for="it in p.items" :key="it.id">
+                    <div class="wa-item-chip" :class="getQty(p, it.id) > 0 && 'selected'" @click="toggleItem(p, it)">
+                      <div class="row-between" style="width:100%;gap:4px">
+                        <span class="font-bold text-sm" x-text="(getQty(p, it.id) > 0 ? '✓ ' : '') + it.name"></span>
+                        <span class="text-xs font-bold" style="color:var(--chai)" x-text="'Rs.' + formatAmt(it.price)"></span>
+                      </div>
+                      <div class="row-between" x-show="getQty(p, it.id) > 0" @click.stop style="margin-top:4px">
+                        <span class="text-xs muted">Qty</span>
+                        <div class="row" style="gap:4px">
+                          <button type="button" class="retro-btn retro-btn-sm" style="min-height:28px;min-width:28px;padding:0" @click="changeQty(p, it, -1)">−</button>
+                          <strong class="text-sm" x-text="getQty(p, it.id)"></strong>
+                          <button type="button" class="retro-btn retro-btn-sm" style="min-height:28px;min-width:28px;padding:0" @click="changeQty(p, it, 1)">+</button>
+                        </div>
+                      </div>
+                      <!-- With / Without sugar selector for beverages (Tea, Coffee, Beverage) -->
+                      <div x-show="getQty(p, it.id) > 0 && it.has_sugar_option" @click.stop style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border-color)">
+                        <template x-if="getQty(p, it.id) === 1">
+                          <div class="row" style="gap:4px">
+                            <button type="button" class="pill" style="flex:1;justify-content:center;font-size:0.7rem;padding:3px 6px;cursor:pointer"
+                                    :style="getNoSugarQty(p, it.id) === 0 ? 'background:var(--green);color:#FFF8EC;border-color:var(--green)' : ''"
+                                    @click="setNoSugarQty(p, it, 0)">With sugar</button>
+                            <button type="button" class="pill" style="flex:1;justify-content:center;font-size:0.7rem;padding:3px 6px;cursor:pointer"
+                                    :style="getNoSugarQty(p, it.id) > 0 ? 'background:var(--orange);color:#2B1A10;border-color:var(--orange)' : ''"
+                                    @click="setNoSugarQty(p, it, 1)">No sugar</button>
+                          </div>
+                        </template>
+                        <template x-if="getQty(p, it.id) > 1">
+                          <div class="row-between" style="gap:4px">
+                            <span class="text-xs muted">No sugar</span>
+                            <div class="row" style="gap:4px">
+                              <button type="button" class="retro-btn retro-btn-sm" style="min-height:24px;min-width:24px;padding:0;font-size:0.75rem" @click="changeNoSugarQty(p, it, -1)">−</button>
+                              <strong class="text-xs" x-text="getNoSugarQty(p, it.id)"></strong>
+                              <button type="button" class="retro-btn retro-btn-sm" style="min-height:24px;min-width:24px;padding:0;font-size:0.75rem" @click="changeNoSugarQty(p, it, 1)">+</button>
+                            </div>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+
+                <div class="text-sm muted" x-show="!p.items || p.items.length === 0">
+                  No menu items added yet. <a :href="'/groups/' + code + '/menu/'" class="underline font-bold" x-show="isAdmin">Add items →</a>
+                </div>
+
+                <!-- Not today (hidden for the selected payer!) & Admin quick close -->
+                <div class="row-between" style="gap:6px;flex-wrap:wrap">
+                  <button type="button" class="retro-btn retro-btn-sm"
+                          style="min-height:36px;padding:4px 12px;font-size:0.82rem"
+                          x-show="!p.payer?.is_me"
+                          :class="p.my_vote?.is_skip && 'retro-btn-teal'"
+                          @click="markNotToday(p)"
+                          x-text="p.my_vote?.is_skip ? '✓ Not today' : 'Not today'"></button>
+                  <div class="row" style="gap:6px" x-show="isAdmin">
+                    <button type="button" class="retro-btn retro-btn-sm" style="min-height:36px;padding:4px 10px;font-size:0.8rem" @click="extendPoll(p)">+15m</button>
+                    <button type="button" class="retro-btn retro-btn-primary retro-btn-sm" style="min-height:36px;padding:4px 12px;font-size:0.8rem" @click="closePoll(p)">Close & bill</button>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <!-- CLOSED POLL: Bill & Dues summary -->
+            <template x-if="p.status !== 'open' && p.bill">
+              <div class="retro-ticket row-between" style="gap:8px;flex-wrap:wrap">
+                <div>
+                  <div class="text-sm font-bold" x-text="'Bill total: Rs.' + formatAmt(p.bill.total_amount)"></div>
+                  <div class="text-xs muted">
+                    <template x-if="p.bill.is_payer">
+                      <span x-text="p.bill.unpaid_count > 0 ? (p.bill.unpaid_count + ' member(s) yet to pay') : 'Everyone paid ✓'"></span>
+                    </template>
+                    <template x-if="!p.bill.is_payer && p.bill.my_amount">
+                      <span x-text="p.bill.is_unpaid_by_me ? ('You owe Rs.' + formatAmt(p.bill.my_amount)) : 'You paid ✓'"></span>
+                    </template>
+                    <template x-if="!p.bill.is_payer && !p.bill.my_amount">
+                      <span>You did not order</span>
+                    </template>
+                  </div>
+                </div>
+                <div class="row" style="gap:6px">
+                  <span class="wa-dues-pill" x-show="p.bill.is_unpaid_by_me">Unpaid</span>
+                  <a :href="'/bills/' + p.bill.id + '/split/'" class="retro-btn retro-btn-sm retro-btn-teal" style="min-height:36px;padding:4px 12px;font-size:0.82rem">Open split →</a>
+                </div>
+              </div>
+            </template>
+
+            <!-- Counter Order Summary (easy to read at the tea shop counter) -->
+            <div class="retro-ticket stack-sm" x-show="p.order_summary && p.order_summary.items && p.order_summary.items.length > 0">
+              <div class="row-between" style="gap:6px">
+                <span class="text-xs font-bold" x-text="'Order summary · ' + p.order_summary.total_items + ' item' + (p.order_summary.total_items === 1 ? '' : 's')"></span>
+                <button type="button" class="underline text-xs font-bold" style="background:transparent;border:0;color:var(--chai);cursor:pointer"
+                        @click="copySummary(p)" x-text="copiedSummaryId === p.id ? 'Copied!' : 'Copy'"></button>
+              </div>
+              <div class="stack-sm" style="gap:4px">
+                <template x-for="sr in p.order_summary.items" :key="sr.item_id">
+                  <div class="text-sm font-bold" x-text="sr.summary_text"></div>
+                </template>
+              </div>
+            </div>
+
+            <!-- Compact orders summary toggle -->
+            <div style="border-top:1px solid var(--border-color);padding-top:6px">
+              <button type="button" class="text-xs font-bold muted" style="background:transparent;border:0;padding:2px 0;cursor:pointer"
+                      @click="toggleOrders(p.id)">
+                <span x-text="p.voted_count + ' of ' + p.total_members + ' voted'"></span>
+                <span x-text="expandedOrders[p.id] ? ' ▴ Hide orders' : ' ▾ See orders'"></span>
+              </button>
+              <div x-show="expandedOrders[p.id]" x-cloak class="stack-sm" style="margin-top:6px">
+                <template x-for="m in p.members" :key="m.id">
+                  <div class="row-between text-xs" style="gap:6px">
+                    <span class="font-bold" x-text="m.name + (m.is_payer ? ' (Payer)' : (m.is_admin ? ' (Admin)' : ''))"></span>
+                    <span class="muted" x-text="m.choice"></span>
+                  </div>
+                </template>
+              </div>
+            </div>
+            </div><!-- /collapsible poll body -->
+          </article>
+        </div>
+      </template>
+    </div>
+
+    <!-- WhatsApp-style sticky bottom bar -->
+    <div class="wa-bottom-bar">
+      <template x-if="isAdmin">
+        <button type="button" class="retro-btn retro-btn-primary" style="width:100%" @click="openStartModal()">
+          <svg width="16" height="16"><use href="#icon-plus"/></svg> Start a poll now (spin for payer)
+        </button>
+      </template>
+      <template x-if="!isAdmin">
+        <div class="text-sm muted" style="width:100%;text-align:center">
+          New polls open automatically and spin live for the payer.
+        </div>
+      </template>
+    </div>
   </div>
 
-  <!-- First-time member 3-step intro -->
-  <section class="retro-card stack-sm" x-show="!state.is_admin && !introDismissed" x-cloak>
-    <div class="row-between">
-      <h2 class="text-lg font-bold" style="margin:0">How ChaiRound works</h2>
-      <button type="button" class="underline text-sm font-bold" style="background:transparent;border:0;color:inherit;cursor:pointer" @click="dismissIntro()">Got it</button>
+  <!-- Live WebSocket Spinner Modal -->
+  <div class="wa-spinner-overlay" x-show="spinner" x-cloak role="dialog" aria-modal="true" aria-label="Picking payer">
+    <div class="retro-card wa-spinner-card stack">
+      <h2 class="font-display text-2xl" style="margin:0" x-text="spinnerWinner ? 'Payer selected!' : 'Spinning for payer!'"></h2>
+      <canvas id="live-spinner-canvas" width="280" height="280" style="margin:0 auto;max-width:100%"></canvas>
+      <div class="wa-winner-banner" x-show="spinnerWinner" x-cloak x-text="(spinnerWinner?.name || '') + ' pays today!'"></div>
+      <div class="text-xs muted" x-show="!spinnerWinner">Only unpaid members in this round are on the wheel.</div>
     </div>
-    <div class="grid-3 text-sm">
-      <div class="retro-ticket row" style="align-items:flex-start"><svg width="16" height="16"><use href="#icon-coffee"/></svg><span>Vote for your tea before the poll closes.</span></div>
-      <div class="retro-ticket row" style="align-items:flex-start"><svg width="16" height="16"><use href="#icon-turns"/></svg><span>We pick who pays fairly each round.</span></div>
-      <div class="retro-ticket row" style="align-items:flex-start"><svg width="16" height="16"><use href="#icon-dues"/></svg><span>Pay the payer your share via UPI or cash.</span></div>
-    </div>
-  </section>
-
-  <!-- Admin new-group setup checklist -->
-  <section class="retro-card stack-sm" x-show="showSetupCard" x-cloak>
-    <div class="row-between">
-      <div>
-        <h2 class="text-lg font-bold" style="margin:0" x-text="'Finish setting up ' + state.group.name"></h2>
-        <div class="text-sm muted" x-text="setupDoneCount + ' of 4 done'"></div>
-      </div>
-      <button type="button" x-show="setupDoneCount === 4" @click="dismissSetup()" class="underline text-sm font-bold" style="background:transparent;border:0;color:inherit;cursor:pointer">Dismiss</button>
-    </div>
-    <div class="progress-track"><div class="progress-fill" :style="{ width: (setupDoneCount / 4 * 100) + '%' }"></div></div>
-    <div class="grid-2">
-      <a :href="'/groups/' + code + '/menu/'" class="retro-ticket row-between">
-        <span class="font-bold text-sm">1. Add a shop</span>
-        <span x-text="state.setup_progress?.has_shop ? '✓' : 'Go →'"></span>
-      </a>
-      <a :href="'/groups/' + code + '/menu/'" class="retro-ticket row-between">
-        <span class="font-bold text-sm">2. Add items</span>
-        <span x-text="state.setup_progress?.has_items ? '✓' : 'Go →'"></span>
-      </a>
-      <a :href="'/groups/' + code + '/poll-times/'" class="retro-ticket row-between">
-        <span class="font-bold text-sm">3. Set poll times</span>
-        <span x-text="state.setup_progress?.has_schedule ? '✓' : 'Go →'"></span>
-      </a>
-      <div class="retro-ticket stack-sm" style="grid-column:1 / -1">
-        <div class="row-between">
-          <span class="font-bold text-sm">4. Invite friends — Invite code: <strong x-text="inviteCode"></strong></span>
-          <span x-show="state.setup_progress?.has_friends">✓</span>
-        </div>
-        <div class="row">
-          <button type="button" class="retro-btn retro-btn-sm" @click="copyInviteLink()">
-            <svg width="14" height="14"><use :href="copiedLink ? '#icon-check' : '#icon-copy'"/></svg>
-            <span x-text="copiedLink ? 'Copied!' : 'Copy link'"></span>
-          </button>
-          <a :href="'https://wa.me/?text=' + encodeURIComponent('Join ' + state.group.name + ' on ChaiRound! Invite code: ' + inviteCode + ' · ' + inviteUrl)"
-             target="_blank" rel="noopener noreferrer" class="retro-btn retro-btn-sm retro-btn-teal">
-            <svg width="14" height="14"><use href="#icon-share"/></svg> Share on WhatsApp
-          </a>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Multiple polls today switcher -->
-  <div class="row" x-show="(state.today_polls || []).length > 1" x-cloak>
-    <template x-for="tp in state.today_polls" :key="tp.id">
-      <a :href="'/groups/' + code + '/?poll=' + tp.id" class="retro-btn retro-btn-sm"
-         :class="poll?.id === tp.id ? 'retro-btn-teal' : ''" x-text="tp.title"></a>
-    </template>
   </div>
 
-  <!-- Owner-only hint when everyone has voted -->
-  <section class="retro-card row-between" x-show="(state.is_owner || state.is_admin) && poll?.status === 'open' && poll?.all_voted" x-cloak style="background:var(--surface-alt);border-color:var(--chai)" role="status">
-    <span class="font-bold">Everyone has voted. You can close the poll now.</span>
-    <button type="button" class="retro-btn retro-btn-primary retro-btn-sm" @click="closePoll()">Close poll & pick who pays</button>
-  </section>
-
-  <!-- Poll Header -->
-  <section class="retro-card row-between">
-    <div>
-      <div class="row" style="gap:8px">
-        <a :href="'/groups/' + code + '/info/'" class="text-sm font-bold underline" x-text="state.group.name"></a>
-        <span class="pill" x-show="poll"
-              :class="poll?.status === 'open' ? 'chip-open' : 'chip-closed'"
-              x-text="poll?.status === 'open' ? 'Open' : (poll?.status === 'skipped' ? 'Cancelled' : 'Closed')"></span>
+  <!-- Pending Dues Modal (all polls in this group where user has yet to pay) -->
+  <div class="modal-backdrop" x-show="duesOpen" x-cloak @click.self="duesOpen = false" @keydown.escape.window="duesOpen = false" role="dialog" aria-modal="true">
+    <div class="retro-card modal-panel stack" style="max-height:80vh;overflow-y:auto">
+      <div class="row-between">
+        <h3 class="text-xl font-bold" style="margin:0">Your pending dues</h3>
+        <button type="button" class="wa-icon-btn" @click="duesOpen = false" aria-label="Close">✕</button>
       </div>
-      <h1 class="text-2xl font-bold" style="margin:4px 0 0" x-text="poll ? poll.title : 'Today'"></h1>
-      <div class="row" style="margin-top:4px;gap:8px" x-show="poll">
-        <span class="text-sm muted row" style="gap:6px">
-          <svg width="14" height="14"><use href="#icon-clock"/></svg>
-          <span x-text="poll?.status === 'open' ? (fmtRel(poll.closes_at) + ' (' + fmt12(poll.closes_at) + ')') : (poll?.status === 'skipped' ? 'Poll cancelled for today' : 'Closed at ' + fmt12(poll?.closes_at))"></span>
-        </span>
-        <span class="pill" x-show="poll?.shop_name && poll?.shop_name !== 'No shop selected'" style="font-size:0.75rem;padding:2px 8px" x-text="poll?.shop_name"></span>
-      </div>
-    </div>
-    <a :href="'https://wa.me/?text=' + encodeURIComponent('Join today\'s ' + state.group.name + ' tea poll: ' + window.location.href)"
-       target="_blank" rel="noopener noreferrer" class="retro-btn retro-btn-sm">
-      <svg width="15" height="15"><use href="#icon-share"/></svg> Share
-    </a>
-  </section>
+      <div class="text-sm muted" x-text="pendingDues.unpaid_poll_count > 0 ? ('Total owed: Rs.' + formatAmt(pendingDues.total_i_owe) + ' across ' + pendingDues.unpaid_poll_count + ' poll(s)') : 'You have no pending dues in this group!'"></div>
 
-  <!-- Spinner wheel -->
-  <section class="retro-card text-center stack" x-show="spinner" x-cloak>
-    <h2 class="font-display text-2xl" style="margin:0">Picking today's payer!</h2>
-    <canvas id="spinner-wheel-canvas" width="280" height="280" style="margin:0 auto;max-width:100%"></canvas>
-  </section>
-
-  <!-- No poll today -->
-  <template x-if="!poll">
-    <section class="retro-card text-center stack">
-      <div style="width:48px;height:48px;margin:0 auto;border-radius:14px;border:2px solid var(--border-color);background:var(--surface-alt);display:flex;align-items:center;justify-content:center">
-        <svg width="24" height="24"><use href="#icon-coffee"/></svg>
-      </div>
-      <h2 class="text-xl font-bold" style="margin:0">No poll open right now</h2>
-      <p class="muted" style="margin:0">Polls open automatically at your scheduled poll times.</p>
-      <div class="row" style="justify-content:center" x-show="state.is_admin">
-        <button type="button" class="retro-btn retro-btn-primary" @click="openStartModal()">Start a poll now</button>
-        <template x-for="s in state.schedules || []" :key="s.id">
-          <button type="button" class="retro-btn retro-btn-sm" @click="adminPost('/api/v1/groups/' + code + '/polls/open/', { schedule_id: s.id })" x-text="'Open ' + s.name + ' now'"></button>
+      <div class="stack-sm">
+        <template x-for="u in pendingDues.unpaid_polls" :key="u.bill_id">
+          <div class="retro-ticket stack-sm">
+            <div class="row-between" style="gap:6px">
+              <div>
+                <div class="font-bold text-sm" x-text="u.title"></div>
+                <div class="text-xs muted" x-text="'Pay ' + u.payer_name + ' · ' + u.item_name"></div>
+              </div>
+              <strong style="color:var(--tomato)" x-text="'Rs.' + formatAmt(u.amount)"></strong>
+            </div>
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <a x-show="u.upi_url" :href="u.upi_url" class="retro-btn retro-btn-primary retro-btn-sm" style="min-height:36px;padding:4px 12px;font-size:0.8rem">Pay with UPI</a>
+              <button type="button" class="retro-btn retro-btn-sm" style="min-height:36px;padding:4px 12px;font-size:0.8rem"
+                      x-show="u.payment_status === 'pending'"
+                      @click="requestPaid(u)">I paid</button>
+              <a :href="'/bills/' + u.bill_id + '/split/'" class="retro-btn retro-btn-teal retro-btn-sm" style="min-height:36px;padding:4px 12px;font-size:0.8rem">Open split →</a>
+            </div>
+          </div>
         </template>
       </div>
-    </section>
-  </template>
-
-  <!-- Active poll -->
-  <template x-if="poll">
-    <div class="stack">
-      <!-- Voting section OR Empty-menu dead-end fix -->
-      <template x-if="poll.status === 'open' && items.length === 0">
-        <section class="retro-card text-center stack">
-          <div style="width:48px;height:48px;margin:0 auto;border-radius:14px;border:2px solid var(--border-color);background:var(--surface-alt);display:flex;align-items:center;justify-content:center">
-            <svg width="24" height="24"><use href="#icon-menu"/></svg>
-          </div>
-          <h2 class="text-xl font-bold" style="margin:0">No items on the menu yet</h2>
-          <template x-if="state.is_admin">
-            <div class="stack-sm">
-              <p class="muted" style="margin:0" x-text="'Add a shop and items so everyone in ' + state.group.name + ' can vote.'"></p>
-              <div><a :href="'/groups/' + code + '/menu/'" class="retro-btn retro-btn-primary">Add items to this poll</a></div>
-            </div>
-          </template>
-          <template x-if="!state.is_admin">
-            <p class="muted" style="margin:0" x-text="'Waiting for ' + adminLabel + ' to add the menu.'"></p>
-          </template>
-        </section>
-      </template>
-
-      <template x-if="poll.status === 'open' && items.length > 0">
-        <section class="retro-card stack">
-          <div class="row-between">
-            <div class="row">
-              <h2 class="text-xl font-bold" style="margin:0">Tap to order</h2>
-              <span class="text-sm font-bold" style="color:var(--teal)" x-show="savedFlash" x-cloak>✓ Saved</span>
-            </div>
-            <button type="button" x-show="state.last_order" @click="useYesterday()" class="pill" style="background:var(--mustard);color:#2B1A10;cursor:pointer">
-              <span x-text="'Same as yesterday (' + (state.last_order?.item_name || '') + ')'"></span>
-            </button>
-          </div>
-          <p class="text-sm muted" style="margin:0">Tap any items you want (you can pick more than one).</p>
-
-          <div class="grid-2">
-            <template x-for="it in items" :key="it.id">
-              <div class="retro-card item-card" :class="(selectedItems[String(it.id)] || 0) > 0 && 'selected'">
-                <button type="button" class="item-tap-btn" :aria-pressed="(selectedItems[String(it.id)] || 0) > 0" @click="tapItem(it.id)">
-                  <div>
-                    <div class="text-lg font-bold row" style="gap:0.35rem">
-                      <svg width="18" height="18" x-show="(selectedItems[String(it.id)] || 0) > 0" style="color:var(--teal)"><use href="#icon-check"/></svg>
-                      <span x-text="it.name"></span>
-                    </div>
-                    <div class="text-xs muted" x-show="it.shop_name" x-text="it.shop_name"></div>
-                  </div>
-                  <span class="pill" style="background:var(--mustard);color:#2B1A10" x-text="'Rs.' + it.price"></span>
-                </button>
-
-                <div class="stack-sm" x-show="(selectedItems[String(it.id)] || 0) > 0" style="border-top:1px solid rgba(0,0,0,0.12);padding-top:0.5rem">
-                  <div class="row-between">
-                    <span class="text-sm font-bold">Quantity</span>
-                    <div class="row" style="gap:0.5rem">
-                      <button type="button" class="stepper-btn" :aria-label="'Decrease ' + it.name + ' quantity'" @click="stepQty(it.id, -1)">
-                        <svg width="16" height="16"><use href="#icon-minus"/></svg>
-                      </button>
-                      <strong class="text-lg" style="min-width:1.5rem;text-align:center" x-text="selectedItems[String(it.id)] || 0"></strong>
-                      <button type="button" class="stepper-btn" :aria-label="'Increase ' + it.name + ' quantity'" :disabled="(selectedItems[String(it.id)] || 0) >= 5" @click="stepQty(it.id, 1)">
-                        <svg width="16" height="16"><use href="#icon-plus"/></svg>
-                      </button>
-                    </div>
-                  </div>
-                  <div class="row-between" x-show="it.has_sugar_option" style="gap:0.5rem">
-                    <span class="text-xs font-bold muted">Sugar</span>
-                    <template x-if="(selectedItems[String(it.id)] || 0) === 1">
-                      <div class="row" style="gap:6px">
-                        <button type="button" class="sugar-chip"
-                                :class="(selectedNoSugar[String(it.id)] || 0) === 0 && 'active'"
-                                @click="setSugar(it.id, false)">With sugar</button>
-                        <button type="button" class="sugar-chip"
-                                :class="(selectedNoSugar[String(it.id)] || 0) >= 1 && 'active'"
-                                @click="setSugar(it.id, true)">Without sugar</button>
-                      </div>
-                    </template>
-                    <template x-if="(selectedItems[String(it.id)] || 0) > 1">
-                      <div class="row" style="gap:6px">
-                        <span class="text-xs muted">Without sugar:</span>
-                        <button type="button" class="stepper-btn stepper-btn-xs" :aria-label="'Decrease without sugar count for ' + it.name"
-                                :disabled="(selectedNoSugar[String(it.id)] || 0) <= 0" @click="stepNoSugar(it.id, -1)">
-                          <svg width="12" height="12"><use href="#icon-minus"/></svg>
-                        </button>
-                        <strong class="text-sm" style="min-width:1.1rem;text-align:center" x-text="selectedNoSugar[String(it.id)] || 0"></strong>
-                        <button type="button" class="stepper-btn stepper-btn-xs" :aria-label="'Increase without sugar count for ' + it.name"
-                                :disabled="(selectedNoSugar[String(it.id)] || 0) >= (selectedItems[String(it.id)] || 0)" @click="stepNoSugar(it.id, 1)">
-                          <svg width="12" height="12"><use href="#icon-plus"/></svg>
-                        </button>
-                      </div>
-                    </template>
-                  </div>
-                </div>
-              </div>
-            </template>
-          </div>
-
-          <div class="row" style="justify-content:flex-end">
-            <button type="button" @click="skipToday()" class="retro-btn retro-btn-sm"
-                    :style="{ backgroundColor: isSkip ? 'var(--dusty-pink)' : 'transparent', color: isSkip ? '#2B1A10' : 'var(--text-muted)' }"
-                    x-text="isSkip ? '✓ Not today' : 'Not today'"></button>
-          </div>
-        </section>
-      </template>
-
-      <!-- Add extra (off-menu) item on open poll -->
-      <template x-if="poll.status === 'open'">
-        <section class="retro-card stack-sm" aria-label="Add extra item not on menu">
-          <div>
-            <h3 class="text-lg font-bold" style="margin:0">Not on the menu?</h3>
-            <p class="text-xs muted" style="margin:2px 0 0">Add a one-time extra item for this poll. Price is optional — you or the payer can update it later.</p>
-          </div>
-          <form @submit.prevent="addCustomItem()" class="stack-sm">
-            <input x-model="customForm.name" required maxlength="80" placeholder="Item name (e.g. Bun Maska)" aria-label="Extra item name" class="retro-input" />
-            <div class="row" style="flex-wrap:wrap">
-              <input x-model="customForm.price" type="number" step="0.5" min="0.5" max="10000" placeholder="Price Rs. (optional)" aria-label="Extra item price" class="retro-input" style="flex:1;min-width:130px" />
-              <input x-model.number="customForm.quantity" type="number" min="1" max="5" aria-label="Extra item quantity" class="retro-input" style="width:76px;text-align:center" />
-              <button type="submit" :disabled="customBusy" class="retro-btn retro-btn-teal retro-btn-sm">Add item</button>
-            </div>
-          </form>
-          <div x-show="myCustomItems.length > 0" class="stack-sm" style="border-top:1px solid var(--border-color);padding-top:8px">
-            <div class="text-xs font-bold muted">Your extra items</div>
-            <template x-for="ci in myCustomItems" :key="ci.id">
-              <div class="list-row">
-                <div>
-                  <span class="font-bold" x-text="ci.name + ' × ' + ci.quantity"></span>
-                  <span class="pill" :class="ci.unit_price ? '' : 'chip-pending'" style="margin-left:6px;font-size:0.75rem;padding:2px 8px"
-                        x-text="ci.unit_price ? ('Rs.' + ci.unit_price + ' each') : 'Price TBD'"></span>
-                </div>
-                <button type="button" class="retro-btn-link text-sm" style="color:var(--red)" @click="removeCustomItem(ci.id)">Remove</button>
-              </div>
-            </template>
-          </div>
-        </section>
-      </template>
-
-      <!-- Payer & Bill (retro accent delight moment) -->
-      <section class="retro-card hero-accent stack" x-show="state.poll_state?.payer_pick && !spinner" x-cloak>
-        <div class="row-between">
-          <div>
-            <span class="pill chip-pending" x-text="state.poll_state?.payer_pick?.kind"></span>
-            <h2 class="font-display text-3xl" style="margin:8px 0 0;color:var(--chai)" x-text="(state.poll_state?.payer_pick?.name || '') + ' pays today!'"></h2>
-          </div>
-          <div class="pill" style="padding:8px 14px;font-size:1.1rem;background:var(--mustard);color:#2B1A10;border-color:var(--mustard)" x-show="state.bill">
-            Total: Rs.<span x-text="state.bill?.total_amount"></span>
-          </div>
-        </div>
-        <div x-show="state.bill">
-          <a :href="'/bills/' + state.bill?.id + '/split/'" class="retro-btn retro-btn-primary retro-btn-sm">Open split →</a>
-        </div>
-
-        <div class="retro-ticket stack-sm" x-show="state.bill?.my_amount">
-          <template x-if="state.bill?.is_payer">
-            <div class="font-bold text-lg">Your share: Rs.<span x-text="state.bill?.my_amount"></span> (auto-settled)</div>
-          </template>
-          <template x-if="!state.bill?.is_payer">
-            <div class="stack-sm">
-              <div class="font-bold text-lg">You owe <span x-text="state.bill?.payer_name"></span> Rs.<span x-text="state.bill?.my_amount"></span></div>
-              <div class="row">
-                <a x-show="state.bill?.upi_url" :href="state.bill?.upi_url" class="retro-btn retro-btn-teal retro-btn-sm">Pay with UPI</a>
-                <button type="button" x-show="state.bill?.my_payment_status === 'pending' && state.bill?.my_payment_id"
-                        @click="payAction('/api/v1/groups/' + code + '/payments/' + state.bill.my_payment_id + '/mark-paid/')"
-                        class="retro-btn retro-btn-primary retro-btn-sm">I paid</button>
-                <span class="font-bold text-sm" x-show="state.bill?.my_payment_status !== 'pending'" x-text="'Status: ' + state.bill?.my_payment_status"></span>
-              </div>
-              <div x-show="state.bill?.upi_qr_svg" x-html="state.bill?.upi_qr_svg" style="display:inline-block;background:#fff;padding:0.5rem;border-radius:12px;border:2px solid #2B1A10;width:fit-content"></div>
-            </div>
-          </template>
-        </div>
-
-        <div class="stack-sm" x-show="state.bill && (state.bill.is_payer || state.is_admin)">
-          <div class="row-between">
-            <h3 class="text-lg font-bold" style="margin:0">Collect checklist</h3>
-            <button type="button" class="retro-btn retro-btn-teal retro-btn-sm" @click="payAction('/api/v1/groups/' + code + '/bills/' + state.bill.id + '/confirm-all/')">Mark all received</button>
-          </div>
-          <div>
-            <template x-for="ln in state.bill?.lines || []" :key="ln.member_id">
-              <div class="list-row">
-                <div><strong x-text="ln.member_name"></strong> · <span x-text="ln.item_name"></span> × <span x-text="ln.quantity"></span> · <strong>Rs.<span x-text="ln.amount"></span></strong></div>
-                <span x-show="ln.payment_status === 'confirmed'" class="pill chip-open">✓ Paid</span>
-                <button type="button" x-show="ln.payment_status !== 'confirmed'" class="retro-btn retro-btn-sm"
-                        @click="payAction('/api/v1/groups/' + code + '/payments/' + ln.payment_id + '/confirm/')">Mark received</button>
-              </div>
-            </template>
-          </div>
-        </div>
-
-        <details x-show="state.is_admin">
-          <summary class="font-bold underline" style="cursor:pointer;min-height:44px;display:flex;align-items:center">Re-pick or choose payer manually</summary>
-          <div class="stack-sm" style="margin-top:0.65rem">
-            <select x-model="repickMode" class="retro-input">
-              <option value="paid_offline" x-text="'Mark ' + (state.poll_state?.payer_pick?.name || 'payer') + ' already paid offline & re-pick'"></option>
-              <option value="mark_absent" x-text="'Mark ' + (state.poll_state?.payer_pick?.name || 'payer') + ' absent & re-pick'"></option>
-              <option value="just_repick">Just re-pick (no penalty)</option>
-              <option value="manual">Choose payer manually</option>
-            </select>
-            <div class="stack-sm" x-show="repickMode === 'paid_offline'">
-              <label class="text-xs font-bold muted" for="repick-offline-date">Date they paid offline</label>
-              <input id="repick-offline-date" type="date" x-model="repickOfflineDate" class="retro-input" />
-              <div class="text-xs muted">Keeps their order in today's bill split and marks them as already paid for this round.</div>
-            </div>
-            <select x-show="repickMode === 'manual'" x-model="repickMemberId" class="retro-input">
-              <option value="">Select member...</option>
-              <template x-for="m in state.active_members || []" :key="m.id"><option :value="m.id" x-text="m.name"></option></template>
-            </select>
-            <input x-model="repickReason" placeholder="Reason (optional)" class="retro-input" />
-            <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="repickPayer()">Confirm re-pick</button>
-          </div>
-        </details>
-      </section>
-
-      <!-- Order summary for restaurant (separate from split) -->
-      <section class="retro-card stack-sm" x-show="(orderSummary?.total_items || 0) > 0" x-cloak aria-label="Order summary for restaurant">
-        <div class="row-between">
-          <div>
-            <h2 class="text-xl font-bold" style="margin:0">Order summary</h2>
-            <div class="text-xs muted">Easy to read out at the restaurant · split bill is separate</div>
-          </div>
-          <span class="pill chip-pending" x-text="orderSummary.total_items + (orderSummary.total_items === 1 ? ' item' : ' items') + ' · ' + orderSummary.total_people + (orderSummary.total_people === 1 ? ' person' : ' people')"></span>
-        </div>
-
-        <div class="stack-sm">
-          <template x-for="row in orderSummary.items || []" :key="row.item_id">
-            <div class="order-summary-row">
-              <div class="row" style="gap:10px;align-items:center">
-                <span class="order-qty-badge" x-text="row.total_qty"></span>
-                <div>
-                  <div class="font-bold text-lg" x-text="row.name + ' ' + row.total_qty"></div>
-                  <div class="row" style="gap:6px;margin-top:2px" x-show="row.has_sugar_option">
-                    <span class="pill" style="font-size:0.75rem;padding:2px 8px" x-show="row.with_sugar_qty > 0"
-                          x-text="row.with_sugar_qty + ' with sugar'"></span>
-                    <span class="pill" style="font-size:0.75rem;padding:2px 8px;background:var(--surface-card)" x-show="row.without_sugar_qty > 0"
-                          x-text="row.without_sugar_qty + ' without sugar'"></span>
-                  </div>
-                  <div class="text-xs muted" x-show="!row.has_sugar_option && row.shop_name" x-text="row.shop_name"></div>
-                </div>
-              </div>
-              <span class="text-xs muted" style="text-align:right" x-show="row.has_sugar_option"
-                    x-text="row.summary_text"></span>
-            </div>
-          </template>
-        </div>
-
-        <div class="row" style="padding-top:4px">
-          <button type="button" class="retro-btn retro-btn-sm" @click="copyOrderSummary()">
-            <svg width="14" height="14"><use :href="copiedSummary ? '#icon-check' : '#icon-copy'"/></svg>
-            <span x-text="copiedSummary ? 'Copied!' : 'Copy order'"></span>
-          </button>
-          <a :href="'https://wa.me/?text=' + encodeURIComponent(orderSummary.copy_text || '')"
-             target="_blank" rel="noopener noreferrer" class="retro-btn retro-btn-teal retro-btn-sm">
-            <svg width="14" height="14"><use href="#icon-share"/></svg> Send on WhatsApp
-          </a>
-        </div>
-      </section>
-
-      <!-- Live orders -->
-      <section class="retro-card stack-sm" aria-live="polite">
-        <div class="row-between">
-          <h2 class="text-xl font-bold" style="margin:0">Live orders</h2>
-          <span class="pill" x-text="votedCount + ' of ' + totalMembers + ' voted'"></span>
-        </div>
-
-        <div x-show="state.is_admin && poll.status === 'open' && votedCount < totalMembers">
-          <button type="button" class="retro-btn retro-btn-alt retro-btn-sm" @click="nudgeNonVoters()">
-            <svg width="15" height="15"><use href="#icon-bell"/></svg> Nudge people who haven't voted
-          </button>
-        </div>
-
-        <div>
-          <template x-for="m in members" :key="m.id">
-            <div class="list-row">
-              <div class="row">
-                <img x-show="m.avatar_url" :src="m.avatar_url" :alt="m.name" class="avatar-img" width="34" height="34" />
-                <span x-show="!m.avatar_url" class="avatar-initial" :class="m.has_voted && 'voted'"
-                      :style="m.avatar_bg && !m.has_voted ? { backgroundColor: m.avatar_bg, color: m.avatar_fg } : {}"
-                      x-text="m.name.slice(0,1).toUpperCase()"></span>
-                <span class="font-bold" x-text="m.name"></span>
-                <span class="pill chip-admin" style="font-size:0.7rem;padding:1px 7px" x-show="m.is_admin">Admin</span>
-              </div>
-              <span class="text-sm muted" x-text="m.has_voted ? m.choice : 'Not voted yet'"></span>
-            </div>
-          </template>
-        </div>
-      </section>
-
-      <!-- Collapsible Owner tools -->
-      <section class="retro-card stack-sm" x-show="state.is_owner || state.is_admin" x-cloak>
-        <button type="button" class="row-between" style="width:100%;background:transparent;border:0;color:inherit;cursor:pointer;text-align:left;min-height:44px"
-                :aria-expanded="adminOpen" @click="adminOpen = !adminOpen; if(adminOpen) loadDeletedPolls()">
-          <div>
-            <div class="text-lg font-bold">Admin tools</div>
-            <div class="text-xs muted">Only the group admin sees this</div>
-          </div>
-          <span class="font-bold" x-text="adminOpen ? '▲' : '▼'"></span>
-        </button>
-
-        <div class="stack-sm" x-show="adminOpen" style="margin-top:8px;padding-top:12px;border-top:1px solid var(--border-color)">
-          <div class="row">
-            <button type="button" class="retro-btn retro-btn-primary retro-btn-sm" @click="openStartModal()">Start a poll now</button>
-            <button type="button" x-show="poll.status === 'open'" class="retro-btn retro-btn-sm" @click="adminPost('/api/v1/groups/' + code + '/polls/' + poll.id + '/extend/')">Give 15 more minutes</button>
-            <button type="button" x-show="poll.status === 'open'" class="retro-btn retro-btn-sm" @click="closePoll()">Close poll & pick who pays</button>
-            <button type="button" x-show="poll.status === 'open'" class="retro-btn retro-btn-sm" @click="cancelPoll()">Cancel today's poll</button>
-            <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="openDeleteModal()">Delete poll</button>
-          </div>
-
-          <div x-show="deletedPolls.length > 0" style="padding-top:8px;border-top:1px solid var(--border-color)">
-            <div class="text-sm font-bold muted" style="margin-bottom:6px">Deleted polls (kept 30 days)</div>
-            <template x-for="dp in deletedPolls" :key="dp.id">
-              <div class="list-row">
-                <div>
-                  <span class="font-bold" x-text="dp.title"></span>
-                  <div class="text-xs muted" x-text="dp.date + (dp.reason ? ' · ' + dp.reason : '')"></div>
-                </div>
-                <button type="button" class="retro-btn retro-btn-sm" @click="restorePoll(dp.id)">Restore</button>
-              </div>
-            </template>
-          </div>
-        </div>
-      </section>
-    </div>
-  </template>
-
-  <!-- Start a poll now modal -->
-  <div class="modal-backdrop" x-show="startOpen" x-cloak role="dialog" aria-modal="true" aria-label="Start a poll now"
-       @click.self="startOpen = false" @keydown.escape.window="if (startOpen) startOpen = false">
-    <div class="retro-card modal-panel stack">
-      <h2 class="text-xl font-bold" style="margin:0">Start a poll now</h2>
-      <div class="stack-sm">
-        <label for="sp-name" class="text-sm font-bold">Poll name</label>
-        <input id="sp-name" x-model="startForm.name" placeholder="Tea now" class="retro-input" />
-      </div>
-      <div class="stack-sm">
-        <div class="text-sm font-bold">How long to keep it open</div>
-        <div class="row">
-          <button type="button" class="filter-chip" :class="startForm.duration === '15' && 'active'" @click="startForm.duration = '15'">15 min</button>
-          <button type="button" class="filter-chip" :class="startForm.duration === '30' && 'active'" @click="startForm.duration = '30'">30 min</button>
-          <button type="button" class="filter-chip" :class="startForm.duration === '60' && 'active'" @click="startForm.duration = '60'">60 min</button>
-          <button type="button" class="filter-chip" :class="startForm.duration === '120' && 'active'" @click="startForm.duration = '120'">120 min</button>
-        </div>
-        <div class="text-xs muted">Closes automatically at midnight at the latest.</div>
-      </div>
-      <div class="stack-sm" x-show="(state.available_shops || []).length > 0">
-        <div class="row-between">
-          <div>
-            <div class="text-sm font-bold">Shops for this poll</div>
-            <div class="text-xs muted">Pick one shop or multiple shops — only their items will show.</div>
-          </div>
-          <div class="row" style="gap:4px">
-            <button type="button" class="retro-btn-link text-sm" style="min-height:36px;padding:4px 8px" @click="selectAllStartShops()">All</button>
-            <button type="button" class="retro-btn-link text-sm" style="min-height:36px;padding:4px 8px" @click="clearStartShops()">Clear</button>
-          </div>
-        </div>
-        <div class="row">
-          <template x-for="sh in state.available_shops || []" :key="sh.id">
-            <button type="button" class="filter-chip" :class="isStartShopSelected(sh.id) && 'active'"
-                    :aria-pressed="isStartShopSelected(sh.id)"
-                    @click="toggleStartShop(sh.id)" style="gap:5px">
-              <span x-show="isStartShopSelected(sh.id)">✓</span>
-              <span x-text="sh.name"></span>
-              <span class="text-xs" style="opacity:0.75" x-text="'(' + (sh.item_count || 0) + ')'"></span>
-            </button>
-          </template>
-        </div>
-        <div class="text-xs" style="color:var(--red)" x-show="startForm.shopIds.length === 0">
-          Please select at least one shop.
-        </div>
-      </div>
-
-      <div class="stack-sm" x-show="startAvailableItems.length > 0">
-        <div class="row-between">
-          <div>
-            <div class="text-sm font-bold" x-text="'Items in this poll (' + startEffectiveItemCount + ' of ' + startAvailableItems.length + ')'"></div>
-            <div class="text-xs muted">All items from selected shop(s) are included unless you uncheck some.</div>
-          </div>
-          <button type="button" class="retro-btn-link text-sm" style="min-height:36px;padding:4px 8px"
-                  x-show="startEffectiveItemCount > 0 && startEffectiveItemCount < startAvailableItems.length"
-                  @click="startForm.itemIds = startAvailableItems.map((i) => Number(i.id))">Select all</button>
-        </div>
-        <div class="row modal-chip-scroll" style="gap:6px">
-          <template x-for="it in startAvailableItems" :key="it.id">
-            <button type="button" class="sugar-chip" :class="isStartItemSelected(it.id) && 'active'"
-                    :aria-pressed="isStartItemSelected(it.id)"
-                    @click="toggleStartItem(it.id)" style="gap:4px">
-              <span x-show="isStartItemSelected(it.id)">✓</span>
-              <span x-text="it.name"></span>
-              <span style="opacity:0.75" x-text="'Rs.' + it.price"></span>
-            </button>
-          </template>
-        </div>
-        <div class="text-xs" style="color:var(--red)" x-show="startForm.shopIds.length > 0 && startEffectiveItemCount === 0">
-          Select at least one item from the chosen shop(s).
-        </div>
-      </div>
-      <div class="stack-sm">
-        <label class="row" style="min-height:44px;cursor:pointer"><input type="checkbox" style="width:18px;height:18px" x-model="startForm.notify" /> Email members now</label>
-        <label class="row" style="min-height:44px;cursor:pointer"><input type="checkbox" style="width:18px;height:18px" x-model="startForm.countsTowardRotation" /> Counts toward turn order</label>
-      </div>
-      <div class="row" style="justify-content:flex-end">
-        <button type="button" class="retro-btn retro-btn-sm" @click="startOpen = false">Cancel</button>
-        <button type="button" class="retro-btn retro-btn-primary retro-btn-sm"
-                :disabled="((state.available_shops || []).length > 0 && startForm.shopIds.length === 0) || (startAvailableItems.length > 0 && startEffectiveItemCount === 0)"
-                @click="submitStartPoll()">Start poll</button>
-      </div>
     </div>
   </div>
 
-  <!-- Delete poll modal -->
-  <div class="modal-backdrop" x-show="deleteOpen" x-cloak role="dialog" aria-modal="true" aria-label="Delete poll">
+  <!-- Admin Start Poll Modal -->
+  <div class="modal-backdrop" x-show="startOpen" x-cloak @click.self="startOpen = false" @keydown.escape.window="startOpen = false" role="dialog" aria-modal="true">
     <div class="retro-card modal-panel stack">
-      <h2 class="text-xl font-bold" style="margin:0">Delete this poll?</h2>
-      <p class="muted" style="margin:0" x-text="deleteWarningText"></p>
-      <div class="stack-sm" x-show="state.delete_impact?.requires_typed_delete">
-        <label for="del-confirm" class="text-sm font-bold">Type DELETE to confirm</label>
-        <input id="del-confirm" x-model="deleteForm.confirmText" placeholder="DELETE" class="retro-input" />
+      <div class="row-between">
+        <h3 class="text-xl font-bold" style="margin:0">Start a poll now</h3>
+        <button type="button" class="wa-icon-btn" @click="startOpen = false" aria-label="Close">✕</button>
       </div>
       <div class="stack-sm">
-        <label for="del-reason" class="text-sm font-bold">Reason (optional)</label>
-        <input id="del-reason" x-model="deleteForm.reason" placeholder="Created by mistake" class="retro-input" />
+        <label class="text-sm font-bold" for="start-poll-name">Poll name</label>
+        <input id="start-poll-name" x-model="startForm.name" class="retro-input" placeholder="e.g. Tea now" />
       </div>
-      <label class="row text-sm"><input type="checkbox" x-model="deleteForm.notify" /> Notify participants by email</label>
+      <div class="stack-sm">
+        <div class="text-sm font-bold">Close automatically after</div>
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <template x-for="d in ['15','30','60','120']" :key="d">
+            <button type="button" class="retro-btn retro-btn-sm"
+                    :class="startForm.duration === d ? 'retro-btn-teal' : ''"
+                    @click="startForm.duration = d"
+                    x-text="d === '60' ? '1 hour' : (d === '120' ? '2 hours' : d + ' min')"></button>
+          </template>
+        </div>
+      </div>
+      <label class="row text-sm" style="gap:8px">
+        <input type="checkbox" x-model="startForm.notify" />
+        <span>Email group members now</span>
+      </label>
+      <label class="row text-sm" style="gap:8px">
+        <input type="checkbox" x-model="startForm.countsTowardRotation" />
+        <span>Counts toward turn order</span>
+      </label>
+      <p class="text-xs muted" style="margin:0">Starting the poll immediately spins the wheel live for everyone in the group to pick today's payer.</p>
       <div class="row" style="justify-content:flex-end">
-        <button type="button" class="retro-btn retro-btn-sm" @click="deleteOpen = false">Cancel</button>
-        <button type="button" class="retro-btn retro-btn-danger retro-btn-sm"
-                :disabled="state.delete_impact?.requires_typed_delete && deleteForm.confirmText !== 'DELETE'"
-                @click="submitDeletePoll()">Delete poll</button>
+        <button type="button" class="retro-btn retro-btn-sm" @click="startOpen = false">Cancel</button>
+        <button type="button" class="retro-btn retro-btn-primary retro-btn-sm" :disabled="startBusy" @click="submitStartPoll()" x-text="startBusy ? 'Starting...' : 'Start & spin'"></button>
+      </div>
+    </div>
+  </div>
+  <!-- Admin Delete Poll Modal -->
+  <div class="modal-backdrop" x-show="deleteTarget" x-cloak @click.self="deleteTarget = null" @keydown.escape.window="deleteTarget = null" role="dialog" aria-modal="true">
+    <div class="retro-card modal-panel stack" x-show="deleteTarget">
+      <div class="row-between">
+        <h3 class="text-xl font-bold" style="margin:0">Delete poll?</h3>
+        <button type="button" class="wa-icon-btn" @click="deleteTarget = null" aria-label="Close">✕</button>
+      </div>
+      <p class="text-sm muted" style="margin:0" x-text="'This removes ' + (deleteTarget?.title || 'this poll') + ' from everyone\'s timeline, dues, and turn order.'"></p>
+      <div class="stack-sm">
+        <label class="text-xs font-bold" for="del-poll-reason">Reason (optional)</label>
+        <input id="del-poll-reason" x-model="deleteForm.reason" class="retro-input" placeholder="e.g. Created by mistake" />
+      </div>
+      <div class="stack-sm" x-show="deleteForm.requiresTyped">
+        <label class="text-xs font-bold" style="color:var(--tomato)" for="del-poll-confirm">This poll has recorded payments. Type DELETE to confirm.</label>
+        <input id="del-poll-confirm" x-model="deleteForm.confirmText" class="retro-input" placeholder="Type DELETE" />
+      </div>
+      <label class="row text-sm" style="gap:8px">
+        <input type="checkbox" x-model="deleteForm.notify" />
+        <span>Notify members by email</span>
+      </label>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="retro-btn retro-btn-sm" @click="deleteTarget = null">Cancel</button>
+        <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" :disabled="deleteBusy" @click="confirmDeletePoll()" x-text="deleteBusy ? 'Deleting...' : 'Delete poll'"></button>
       </div>
     </div>
   </div>
@@ -556,5 +423,5 @@
 {% endblock %}
 
 {% block page_scripts %}
-<script type="module" src="{% static 'js/pages/poll.js' %}?v=20261224-2"></script>
+<script type="module" src="{% static 'js/pages/group_chat.js' %}?v=20261227-4"></script>
 {% endblock %}

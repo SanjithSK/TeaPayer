@@ -18,6 +18,29 @@
     <div class="text-xs muted" x-show="info.created_by" x-text="'Created by ' + (info.created_by?.name || '') + ', ' + fmtDate(info.created_at)"></div>
   </section>
 
+  <!-- Invite code card -->
+  <section class="retro-card stack-sm" x-show="info.invite_enabled && info.invite_code">
+    <div class="row-between">
+      <h2 class="text-lg font-bold" style="margin:0">Invite friends</h2>
+      <span class="pill" style="font-size:0.85rem;font-weight:700;letter-spacing:0.04em" x-text="info.invite_code"></span>
+    </div>
+    <p class="text-xs muted" style="margin:0">Share this code or link so friends can join this group.</p>
+    <div class="row" style="flex-wrap:wrap;gap:8px">
+      <button type="button" class="retro-btn retro-btn-sm" @click="copyInviteCode()">
+        <svg width="15" height="15"><use :href="copiedCode ? '#icon-check' : '#icon-copy'"/></svg>
+        <span x-text="copiedCode ? 'Copied code!' : 'Copy code'"></span>
+      </button>
+      <button type="button" class="retro-btn retro-btn-sm" @click="copyInviteLink()">
+        <svg width="15" height="15"><use :href="copiedLink ? '#icon-check' : '#icon-copy'"/></svg>
+        <span x-text="copiedLink ? 'Copied link!' : 'Copy link'"></span>
+      </button>
+      <a :href="'https://wa.me/?text=' + encodeURIComponent('Join ' + info.name + ' on ChaiRound! Invite code: ' + info.invite_code + ' · ' + inviteUrl)"
+         target="_blank" rel="noopener noreferrer" class="retro-btn retro-btn-sm retro-btn-teal">
+        <svg width="15" height="15"><use href="#icon-share"/></svg> Share on WhatsApp
+      </a>
+    </div>
+  </section>
+
   <!-- Members List (WhatsApp style) -->
   <section class="retro-card stack-sm">
     <div class="row-between">
@@ -63,5 +86,5 @@
 {% endblock %}
 
 {% block page_scripts %}
-<script type="module" src="{% static 'js/pages/group_info.js' %}"></script>
+<script type="module" src="{% static 'js/pages/group_info.js' %}?v=20261227-1"></script>
 {% endblock %}

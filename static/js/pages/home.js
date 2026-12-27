@@ -1,63 +1,71 @@
-import { apiFetch, ApiError } from '../api.js';
-import { readPageState, pushToast, copyText, formatTime12h, formatRelativeDeadline } from '../ui.js';
+import { apiFetch, ApiError, getCsrfToken } from '../api.js';
+import { readPageState, pushToast, formatTime12h } from '../ui.js';
 
 document.addEventListener('alpine:init', () => {
   window.Alpine.data('homePage', () => {
     const init = readPageState();
     return {
       announcements: init.announcements || [],
-      pollCards: init.poll_cards || [],
       groups: init.groups || [],
-      showCreate: false,
+      showActions: Boolean(init.prefill_join),
       groupName: 'Office Tea',
       inviteCode: init.prefill_join || '',
-      copiedCode: null,
       busy: false,
-      cardState(card) {
-        const deadline = formatRelativeDeadline(card.closes_at);
-        const close12 = formatTime12h(card.closes_at);
-        const voted = card.voted_count ?? 0;
-        const total = card.total_members ?? 0;
-
-        if (card.status === 'open') {
-          if (!card.my_vote) {
-            return {
-              headline: `Tea time! ${deadline.charAt(0).toUpperCase() + deadline.slice(1)}`,
-              sub: `${card.shop_name} · Closes at ${close12}`,
-              ctaLabel: 'Vote now',
-              ctaClass: 'retro-btn-primary',
-            };
+      editingGroup: null,
+      formatAmt(val) {
+        const n = Number(val || 0);
+        return Number.isInteger(n) ? String(n) : n.toFixed(2);
+      },
+      groupTimeLabel(g) {
+        const p = g.latest_poll;
+        if (!p) return '';
+        const todayIso = new Date().toISOString().slice(0, 10);
+        if (p.date === todayIso) {
+          return formatTime12h(p.opens_at);
+        }
+        try {
+          const d = new Date(p.date + 'T00:00:00');
+          return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+        } catch {
+          return p.date;
+        }
+      },
+      groupPreview(g) {
+        const p = g.latest_poll;
+        if (!p) return `${g.member_count || 1} member${(g.member_count || 1) === 1 ? '' : 's'} · No polls yet`;
+        const statusPrefix = p.status === 'open' ? 'Open · ' : '';
+        const payerPart = p.payer_name ? ` · ${p.payer_name} pays` : '';
+        return `${statusPrefix}${p.title}${payerPart}`;
+      },
+      triggerIconPicker(group) {
+        this.editingGroup = group;
+        this.$refs.iconInput.value = '';
+        this.$refs.iconInput.click();
+      },
+      async onIconSelected(ev) {
+        const file = ev.target.files?.[0];
+        if (!file || !this.editingGroup) return;
+        const g = this.editingGroup;
+        const fd = new FormData();
+        fd.append('image', file);
+        try {
+          const res = await fetch(`/api/v1/groups/${g.code}/image/`, {
+            method: 'POST',
+            headers: { 'X-CSRFToken': getCsrfToken() },
+            body: fd,
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.detail || 'Could not update group icon');
           }
-          const orderText = card.my_vote.is_skip
-            ? 'You picked Not today'
-            : card.my_vote.item_name?.includes('×')
-            ? `You ordered ${card.my_vote.item_name}`
-            : `You ordered ${card.my_vote.quantity} ${card.my_vote.item_name}`;
-          return {
-            headline: `${orderText}. Waiting for others (${voted} of ${total} voted)`,
-            sub: `Closes at ${close12}`,
-            ctaLabel: 'Change order',
-            ctaClass: 'retro-btn-alt',
-          };
+          g.image_url = data.image_url;
+          g.image_url_256 = data.image_url_256;
+          pushToast('Group icon updated', 'success');
+        } catch (e) {
+          pushToast(e.message || 'Could not update group icon', 'error');
+        } finally {
+          this.editingGroup = null;
         }
-        if (card.status === 'closed' && !card.payer) {
-          return { headline: "Picking today's payer...", sub: 'Waiting for the spin result', ctaLabel: 'View poll', ctaClass: 'retro-btn-teal' };
-        }
-        if (card.all_settled) {
-          return { headline: 'All done for today', sub: `Next poll: tomorrow${card.payer ? ` · ${card.payer.name} paid` : ''}`, ctaLabel: 'View summary', ctaClass: 'retro-btn-alt' };
-        }
-        if (card.payer && card.my_bill) {
-          if (card.my_bill.is_payer) {
-            return { headline: "You're paying today!", sub: 'Collect shares from your group', ctaLabel: 'Open checklist', ctaClass: 'retro-btn-teal' };
-          }
-          return {
-            headline: `${card.payer.name} pays today. You owe Rs.${card.my_bill.amount}`,
-            sub: card.my_bill.payment_status === 'pending' ? 'Tap to pay with UPI or mark paid' : `Status: ${card.my_bill.payment_status}`,
-            ctaLabel: card.my_bill.payment_status === 'pending' ? 'Pay now' : 'View bill',
-            ctaClass: 'retro-btn-mustard',
-          };
-        }
-        return { headline: card.payer ? `${card.payer.name} pays today` : 'Poll closed', sub: card.shop_name, ctaLabel: 'View details', ctaClass: 'retro-btn-teal' };
       },
       async createGroup() {
         this.busy = true;
@@ -86,15 +94,6 @@ document.addEventListener('alpine:init', () => {
           pushToast(e instanceof ApiError ? e.message : 'That invite code did not match any group', 'error');
         } finally {
           this.busy = false;
-        }
-      },
-      async copyCode(code) {
-        try {
-          await copyText(code);
-          this.copiedCode = code;
-          setTimeout(() => (this.copiedCode = null), 2000);
-        } catch {
-          pushToast('Could not copy code', 'error');
         }
       },
     };

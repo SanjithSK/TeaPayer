@@ -15,8 +15,14 @@ from rest_framework.response import Response
 from core.email_service import queue_email
 from core.utils import sanitize_text
 from tea.models import AuditLog, Bill, Group, GroupHoliday, Item, Membership, PayerPick, Payment, Poll, PollSchedule, Shop
-from tea.poll_service import build_poll_state, close_poll_and_finalize, get_included_shop_ids_for_group, notify_poll_opened
-from tea.rotation import rebuild_rotation
+from tea.poll_service import (
+    broadcast_poll_ws,
+    build_poll_state,
+    close_poll_and_finalize,
+    get_included_shop_ids_for_group,
+    notify_poll_opened,
+)
+from tea.rotation import pick_payer_for_poll, rebuild_rotation
 from .idempotency import idempotent_endpoint
 from .permissions import IsGroupOwner
 
@@ -171,17 +177,28 @@ def start_poll_now_api(request, code: str):
         detail=f"poll={poll.id} title={title} counts_toward_rotation={counts_toward_rotation}",
     )
 
+    pick = pick_payer_for_poll(poll)
+
     if notify:
         try:
             notify_poll_opened(poll)
         except Exception:
             pass
-    _broadcast_group_event(group.code, "poll.started", poll.id, f"{title} started!")
+    if pick:
+        broadcast_poll_ws(poll, pick=pick, event_name="poll.started")
+    else:
+        _broadcast_group_event(group.code, "poll.started", poll.id, f"{title} started!")
 
     return Response(
         {
             "poll_id": poll.id,
             "poll_state": build_poll_state(poll),
+            "payer_pick": {
+                "member_id": pick.member_id,
+                "name": pick.member.display_name,
+                "kind": pick.get_kind_display(),
+                "spinner": pick.spinner_data,
+            } if pick else None,
         },
         status=201,
     )
@@ -201,8 +218,12 @@ def open_scheduled_poll_now_api(request, poll_id: int):
     poll.closes_at = _compute_closes_at(str(dur_mins))
     poll.auto_close_at = poll.closes_at
     poll.save(update_fields=["status", "opens_at", "closes_at", "auto_close_at"])
+    pick = PayerPick.objects.filter(poll=poll).first() or pick_payer_for_poll(poll)
     AuditLog.objects.create(group=group, actor=request.user, action="scheduled_poll_opened_now", detail=f"poll={poll.id}")
-    _broadcast_group_event(group.code, "poll.started", poll.id, f"{poll.display_title} is open!")
+    if pick:
+        broadcast_poll_ws(poll, pick=pick, event_name="poll.started")
+    else:
+        _broadcast_group_event(group.code, "poll.started", poll.id, f"{poll.display_title} is open!")
     return Response({"poll_state": build_poll_state(poll)})
 
 

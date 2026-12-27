@@ -148,6 +148,7 @@ class Item(models.Model):
     class Category(models.TextChoices):
         TEA = "tea", "Tea"
         COFFEE = "coffee", "Coffee"
+        BEVERAGE = "beverage", "Beverage"
         SNACKS = "snacks", "Snacks"
         OTHER = "other", "Other"
 
@@ -189,6 +190,13 @@ class Item(models.Model):
     @property
     def is_common(self) -> bool:
         return self.group_id is None
+
+    @property
+    def has_sugar_option(self) -> bool:
+        return self.category in (self.Category.TEA, self.Category.COFFEE, self.Category.BEVERAGE)
+
+
+BEVERAGE_CATEGORIES = (Item.Category.TEA, Item.Category.COFFEE, Item.Category.BEVERAGE)
 
 
 class GroupHiddenShop(models.Model):

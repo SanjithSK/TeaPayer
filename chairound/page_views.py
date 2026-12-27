@@ -117,9 +117,14 @@ def group_today_page(request, code: str):
     if not request.user.is_authenticated:
         return _login_redirect(request)
     group = _require_group_member(request, code)
+    from api import timeline_views
     res = tea_views.group_today_api(request, code=code)
     if res.status_code == 404:
         raise Http404
+    tl_res = timeline_views.group_timeline_api(request, code=code)
+    initial = dict(res.data)
+    if tl_res.status_code == 200:
+        initial["timeline"] = tl_res.data
     return render(
         request,
         "tea/group_today.html",
@@ -127,7 +132,7 @@ def group_today_page(request, code: str):
             "group": group,
             "user_groups": _user_groups(request.user),
             "dashboard_prefix": getattr(settings, "DASHBOARD_URL_PREFIX", "dashboard").strip("/"),
-            "initial_state": res.data,
+            "initial_state": initial,
         },
     )
 

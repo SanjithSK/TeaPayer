@@ -42,8 +42,17 @@ def get_or_create_active_cycle(group: Group, schedule=None) -> RotationCycle:
 
 def _build_spinner_data(candidates: list[Membership], chosen: Membership) -> dict:
     idx = next((i for i, m in enumerate(candidates) if m.id == chosen.id), 0)
+    cand_payload = []
+    for m in candidates:
+        prof = getattr(m.user, "profile", None)
+        av = prof.get_avatar_payload() if prof else {}
+        cand_payload.append({
+            "id": m.id,
+            "name": m.display_name,
+            "avatar_url": av.get("avatar_url") or "",
+        })
     return {
-        "candidates": [{"id": m.id, "name": m.display_name} for m in candidates],
+        "candidates": cand_payload,
         "winner_index": idx,
         "winner_id": chosen.id,
         "winner_name": chosen.display_name,
@@ -128,7 +137,16 @@ def pick_payer_for_poll(
         for ci in custom_members:
             candidate_map.setdefault(ci.member_id, ci.member)
         all_order_member_ids = sorted(candidate_map.keys())
-        candidates = [candidate_map[mid] for mid in all_order_member_ids]
+        # When picking at poll creation (before anyone has voted), spin among all active members
+        if not candidate_map:
+            active_members = list(
+                poll.group.memberships.filter(active=True)
+                .select_related("user__profile")
+                .order_by("joined_at", "id")
+            )
+            candidates = active_members
+        else:
+            candidates = [candidate_map[mid] for mid in all_order_member_ids]
         if exclude_member_ids:
             filtered = [m for m in candidates if m.id not in exclude_member_ids]
             if filtered:
@@ -154,10 +172,14 @@ def pick_payer_for_poll(
 
         cycle = get_or_create_active_cycle(poll.group, schedule=poll.schedule)
 
-        # Mark everyone who ordered today as attended in the current cycle
-        CycleMember.objects.filter(
-            cycle=cycle, member_id__in=all_order_member_ids
-        ).update(attended=True)
+        # Mark everyone who ordered today (and the chosen payer) as attended in the current cycle
+        attended_ids = set(all_order_member_ids)
+        if manual_member is not None:
+            attended_ids.add(manual_member.id)
+        if attended_ids:
+            CycleMember.objects.filter(
+                cycle=cycle, member_id__in=attended_ids
+            ).update(attended=True)
 
         if manual_member is not None:
             chosen = manual_member
@@ -218,6 +240,7 @@ def pick_payer_for_poll(
                         kind = PayerPick.Kind.CARRIED_OVER
                         spinner_pool = candidates
 
+        CycleMember.objects.filter(cycle=cycle, member=chosen).update(attended=True)
         chosen.last_paid_at = now
         chosen.save(update_fields=["last_paid_at"])
 
@@ -230,7 +253,15 @@ def pick_payer_for_poll(
             spinner_data=_build_spinner_data(spinner_pool if manual_member is None else candidates, chosen),
         )
 
-        _maybe_close_cycle(cycle)
+        # Only close the cycle early if every active member in the group has paid;
+        # otherwise wait until poll closes (when attendance is finalized).
+        all_active_paid = not cycle.cycle_members.filter(
+            member__active=True,
+            paid_poll__isnull=True,
+            paid_offline=False,
+        ).exists()
+        if poll.status == Poll.Status.CLOSED or all_active_paid:
+            _maybe_close_cycle(cycle)
         return pick
 
 
@@ -368,14 +399,14 @@ def repick_payer(
         old_kind = old_pick.kind
 
         if mode == "paid_offline":
-            has_other_order = (
-                poll.votes.filter(is_skip=False, item__isnull=False, member__active=True)
-                .exclude(member_id=old_member.id)
+            other_active = (
+                poll.group.memberships.filter(active=True)
+                .exclude(id=old_member.id)
                 .exists()
             )
-            if not has_other_order:
+            if not other_active:
                 raise ValueError(
-                    "No other members ordered today to re-pick from. "
+                    "No other active members in this group to re-pick from. "
                     "You can mark them paid offline on the Turns page instead."
                 )
 
@@ -425,7 +456,7 @@ def repick_payer(
         )
 
         new_pick = pick_payer_for_poll(poll, exclude_member_ids=exclude_ids)
-        if new_pick:
+        if new_pick and poll.status == Poll.Status.CLOSED:
             generate_bill_for_poll(poll)
         return new_pick
 
