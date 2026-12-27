@@ -225,7 +225,7 @@ STORAGES = {
 
 # Security & Sessions
 SESSION_ENGINE = "django.contrib.sessions.backends.db"
-SESSION_COOKIE_AGE = 60 * 60 * 24 * 7  # 7 days for normal app; dashboard enforces 2h
+SESSION_COOKIE_AGE = 60 * 60 * 24 * 21  # 3 weeks for normal app; dashboard enforces 2h
 SESSION_SAVE_EVERY_REQUEST = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"

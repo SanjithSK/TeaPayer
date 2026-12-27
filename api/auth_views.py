@@ -140,6 +140,8 @@ def email_code_verify_view(request):
     profile.save(update_fields=["auth_method"])
     user.backend = "django.contrib.auth.backends.ModelBackend"
     login(request, user)
+    # Keep OTP email sessions signed in for 3 weeks unless user logs out manually
+    request.session.set_expiry(60 * 60 * 24 * 21)
     return Response({"user": _serialize_user(user)})
 
 
