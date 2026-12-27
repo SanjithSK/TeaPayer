@@ -250,6 +250,8 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
 
     items = get_effective_items_for_poll(poll)
     item_counts: dict[int, int] = {it["id"]: 0 for it in items}
+    item_with_sugar: dict[int, int] = {it["id"]: 0 for it in items}
+    item_without_sugar: dict[int, int] = {it["id"]: 0 for it in items}
 
     member_rows = []
     voted_count = 0
@@ -260,11 +262,26 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
             if v.is_skip:
                 choice_label = "Not today"
             else:
-                order_items = v.get_order_items()
-                for it, q in order_items:
-                    if it.id in item_counts:
-                        item_counts[it.id] += q
-                choice_label = ", ".join(f"{it.name} × {q}" for it, q in order_items) if order_items else "Not today"
+                vis = list(v.vote_items.all())
+                if vis:
+                    parts = []
+                    for vi in vis:
+                        if vi.item_id in item_counts:
+                            item_counts[vi.item_id] += vi.quantity
+                            if vi.sugar_option == "with":
+                                item_with_sugar[vi.item_id] += vi.quantity
+                            else:
+                                item_without_sugar[vi.item_id] += vi.quantity
+                        sug_lbl = "with sugar" if vi.sugar_option == "with" else "no sugar"
+                        parts.append(f"{vi.item.name} × {vi.quantity} ({sug_lbl})" if vi.item.category in ("tea", "coffee") else f"{vi.item.name} × {vi.quantity}")
+                    choice_label = ", ".join(parts)
+                else:
+                    order_items = v.get_order_items()
+                    for it, q in order_items:
+                        if it.id in item_counts:
+                            item_counts[it.id] += q
+                            item_with_sugar[it.id] += q
+                    choice_label = ", ".join(f"{it.name} × {q}" for it, q in order_items) if order_items else "Not today"
         else:
             choice_label = "Pending"
         prof = getattr(m.user, "profile", None)
@@ -281,8 +298,26 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
             }
         )
 
+    order_summary = []
     for item in items:
-        item["count"] = item_counts.get(item["id"], 0)
+        c = item_counts.get(item["id"], 0)
+        ws = item_with_sugar.get(item["id"], 0)
+        wos = item_without_sugar.get(item["id"], 0)
+        item["count"] = c
+        item["with_sugar_count"] = ws
+        item["without_sugar_count"] = wos
+        if c > 0:
+            order_summary.append(
+                {
+                    "item_id": item["id"],
+                    "name": item["name"],
+                    "shop_name": item.get("shop_name", ""),
+                    "category": item.get("category", ""),
+                    "total": c,
+                    "with_sugar": ws,
+                    "without_sugar": wos,
+                }
+            )
 
     pick_data = None
     pick = PayerPick.objects.select_related("member__user__profile").filter(poll=poll).first()
@@ -333,6 +368,7 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
             "all_voted": all_voted,
         },
         "items": items,
+        "order_summary": order_summary,
         "members": member_rows,
         "voted_count": voted_count,
         "total_members": len(members),

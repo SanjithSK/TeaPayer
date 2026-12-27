@@ -57,16 +57,22 @@ document.addEventListener('alpine:init', () => {
     const init = readPageState();
     const code = init.group?.code || '';
     const map = {};
+    const sugarMap = {};
     if (init.my_order && !init.my_order.is_skip) {
-      for (const it of init.my_order.items || []) map[String(it.item_id)] = it.quantity;
+      for (const it of init.my_order.items || []) {
+        map[String(it.item_id)] = it.quantity;
+        sugarMap[String(it.item_id)] = it.sugar_option === 'without' ? 'without' : 'with';
+      }
     } else if (init.my_vote && init.my_vote.choice !== 'skip') {
       map[String(init.my_vote.choice)] = init.my_vote.quantity || 1;
+      sugarMap[String(init.my_vote.choice)] = 'with';
     }
 
     return {
       code,
       state: init,
       selectedItems: map,
+      selectedSugar: sugarMap,
       isSkip: Boolean(init.my_order?.is_skip || init.my_vote?.choice === 'skip'),
       savedFlash: false,
       wsConnected: true,
@@ -104,6 +110,7 @@ document.addEventListener('alpine:init', () => {
       fmtRel: (v) => formatRelativeDeadline(v),
       get poll() { return this.state.poll_state?.poll || null; },
       get items() { return this.state.poll_state?.items || []; },
+      get orderSummary() { return this.state.poll_state?.order_summary || []; },
       get members() { return this.state.poll_state?.members || []; },
       get votedCount() { return this.state.poll_state?.voted_count || 0; },
       get totalMembers() { return this.state.poll_state?.total_members || 0; },
@@ -130,8 +137,12 @@ document.addEventListener('alpine:init', () => {
       },
       syncLocalOrderFromState() {
         const nextMap = {};
+        const nextSugar = {};
         if (this.state.my_order && !this.state.my_order.is_skip) {
-          for (const it of this.state.my_order.items || []) nextMap[String(it.item_id)] = it.quantity;
+          for (const it of this.state.my_order.items || []) {
+            nextMap[String(it.item_id)] = it.quantity;
+            nextSugar[String(it.item_id)] = it.sugar_option === 'without' ? 'without' : 'with';
+          }
           this.isSkip = false;
         } else if (this.state.my_order?.is_skip) {
           this.isSkip = true;
@@ -139,6 +150,7 @@ document.addEventListener('alpine:init', () => {
           this.isSkip = false;
         }
         this.selectedItems = nextMap;
+        this.selectedSugar = nextSugar;
       },
       runSpinner(sp) {
         this.spinner = sp;
@@ -200,15 +212,28 @@ document.addEventListener('alpine:init', () => {
           pushToast(e instanceof ApiError ? e.message : "Couldn't save, check your connection and try again", 'error');
         }
       },
+      buildItemsList(mapObj, sugarObj) {
+        return Object.entries(mapObj).map(([item_id, quantity]) => ({
+          item_id,
+          quantity,
+          sugar_option: sugarObj[item_id] === 'without' ? 'without' : 'with',
+        }));
+      },
       tapItem(itemId) {
         const key = String(itemId);
         const prevItems = { ...this.selectedItems };
         const prevSkip = this.isSkip;
         const nextMap = { ...this.selectedItems };
-        if (nextMap[key]) delete nextMap[key];
-        else nextMap[key] = 1;
-        const items = Object.entries(nextMap).map(([item_id, quantity]) => ({ item_id, quantity }));
-        this.saveVote({ items }, prevItems, prevSkip);
+        const nextSugar = { ...this.selectedSugar };
+        if (nextMap[key]) {
+          delete nextMap[key];
+          delete nextSugar[key];
+        } else {
+          nextMap[key] = 1;
+          nextSugar[key] = 'with';
+        }
+        this.selectedSugar = nextSugar;
+        this.saveVote({ items: this.buildItemsList(nextMap, nextSugar) }, prevItems, prevSkip);
       },
       stepQty(itemId, delta) {
         const key = String(itemId);
@@ -217,10 +242,23 @@ document.addEventListener('alpine:init', () => {
         const cur = prevItems[key] || 1;
         const next = cur + delta;
         const nextMap = { ...prevItems };
-        if (next <= 0) delete nextMap[key];
-        else nextMap[key] = Math.min(5, next);
-        const items = Object.entries(nextMap).map(([item_id, quantity]) => ({ item_id, quantity }));
-        this.saveVote({ items }, prevItems, prevSkip);
+        const nextSugar = { ...this.selectedSugar };
+        if (next <= 0) {
+          delete nextMap[key];
+          delete nextSugar[key];
+        } else {
+          nextMap[key] = Math.min(5, next);
+        }
+        this.selectedSugar = nextSugar;
+        this.saveVote({ items: this.buildItemsList(nextMap, nextSugar) }, prevItems, prevSkip);
+      },
+      setSugar(itemId, opt) {
+        const key = String(itemId);
+        const prevItems = { ...this.selectedItems };
+        const prevSkip = this.isSkip;
+        const nextSugar = { ...this.selectedSugar, [key]: opt === 'without' ? 'without' : 'with' };
+        this.selectedSugar = nextSugar;
+        this.saveVote({ items: this.buildItemsList(this.selectedItems, nextSugar) }, prevItems, prevSkip);
       },
       useYesterday() {
         const lo = this.state.last_order;

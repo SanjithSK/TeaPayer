@@ -32,6 +32,16 @@ class GroupPollConsumer(AsyncWebsocketConsumer):
         if hasattr(self, "ws_group_name"):
             await self.channel_layer.group_discard(self.ws_group_name, self.channel_name)
 
+    async def receive(self, text_data=None, bytes_data=None):
+        if not text_data:
+            return
+        try:
+            data = json.loads(text_data)
+            if data.get("type") == "ping":
+                await self.send(text_data=json.dumps({"type": "pong"}))
+        except Exception:
+            pass
+
     async def broadcast_poll_state(self, event):
         await self.send(text_data=json.dumps({"type": "poll_state", "state": event["state"]}))
 

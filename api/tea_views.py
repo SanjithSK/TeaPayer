@@ -393,7 +393,12 @@ def group_today_api(request, code: str):
             "my_order": (
                 {
                     "is_skip": my_vote.is_skip,
-                    "items": [{"item_id": str(it.id), "quantity": q} for it, q in my_vote.get_order_items()],
+                    "items": [
+                        {"item_id": str(vi.item_id), "quantity": vi.quantity, "sugar_option": vi.sugar_option}
+                        for vi in my_vote.vote_items.all()
+                    ] if my_vote.vote_items.exists() else (
+                        [{"item_id": str(it.id), "quantity": q, "sugar_option": "with"} for it, q in my_vote.get_order_items()]
+                    ),
                 }
                 if my_vote
                 else None
@@ -441,7 +446,7 @@ def cast_vote_api(request, code: str, poll_id: int):
             Vote.objects.filter(poll=poll, member=membership).delete()
         else:
             valid_ids = {it["id"] for it in get_effective_items_for_poll(poll)}
-            parsed: list[tuple[Item, int]] = []
+            parsed: list[tuple[Item, int, str]] = []
             seen_ids: set[int] = set()
             for entry in items_payload:
                 try:
@@ -449,19 +454,22 @@ def cast_vote_api(request, code: str, poll_id: int):
                     q = max(1, min(5, int(entry.get("quantity", 1))))
                 except (TypeError, ValueError, AttributeError):
                     return Response({"code": "validation_error", "detail": "Invalid item or quantity.", "fields": {}}, status=400)
+                sug = "without" if str(entry.get("sugar_option", "with")).lower() == "without" else "with"
                 if iid not in valid_ids:
                     return Response({"code": "invalid_item", "detail": "Item is not available in this poll.", "fields": {}}, status=400)
                 if iid not in seen_ids:
                     seen_ids.add(iid)
-                    parsed.append((Item.objects.get(id=iid), q))
-            first_item, first_qty = parsed[0]
+                    parsed.append((Item.objects.get(id=iid), q, sug))
+            first_item, first_qty, _ = parsed[0]
             vote, _ = Vote.objects.update_or_create(
                 poll=poll,
                 member=membership,
                 defaults={"item": first_item, "quantity": first_qty, "is_skip": False},
             )
             vote.vote_items.all().delete()
-            VoteItem.objects.bulk_create([VoteItem(vote=vote, item=it, quantity=q) for it, q in parsed])
+            VoteItem.objects.bulk_create(
+                [VoteItem(vote=vote, item=it, quantity=q, sugar_option=sug) for it, q, sug in parsed]
+            )
     else:
         try:
             item_id = int(choice)

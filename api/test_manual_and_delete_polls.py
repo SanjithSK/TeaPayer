@@ -146,3 +146,40 @@ def test_delete_requires_typed_confirm_for_payments_and_restore_rebuilds_rotatio
     Poll.objects.filter(pk=poll.pk).update(deleted_at=timezone.now() - timedelta(days=31))
     assert purge_deleted_polls() == 1
     assert not Poll.objects.filter(pk=poll.pk).exists()
+
+
+@pytest.mark.django_db
+def test_sugar_option_defaults_without_and_counts_in_summary(poll_env):
+    g = poll_env["group"]
+    owner = poll_env["owner"]
+    member = poll_env["member"]
+    shop = poll_env["shop"]
+    item = poll_env["item"]  # default category is Tea
+
+    sched = PollSchedule.objects.create(group=g, name="Tea time", default_shop=shop)
+    poll, _ = create_poll_for_schedule(sched, target_date=date(2026, 12, 24))
+
+    co, cm = APIClient(), APIClient()
+    co.force_authenticate(user=owner)
+    cm.force_authenticate(user=member)
+
+    # Owner orders 2 Tea without specifying sugar -> defaults to "with"
+    r1 = co.post(
+        f"/api/v1/groups/{g.code}/polls/{poll.id}/vote/",
+        {"items": [{"item_id": item.id, "quantity": 2}]},
+        format="json",
+    )
+    assert r1.status_code == 200
+
+    # Member orders 1 Tea WITHOUT sugar
+    r2 = cm.post(
+        f"/api/v1/groups/{g.code}/polls/{poll.id}/vote/",
+        {"items": [{"item_id": item.id, "quantity": 1, "sugar_option": "without"}]},
+        format="json",
+    )
+    assert r2.status_code == 200
+    summary = r2.json()["poll_state"]["order_summary"]
+    assert len(summary) == 1
+    assert summary[0]["total"] == 3
+    assert summary[0]["with_sugar"] == 2
+    assert summary[0]["without_sugar"] == 1

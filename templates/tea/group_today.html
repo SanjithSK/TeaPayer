@@ -185,6 +185,16 @@
                     </button>
                   </div>
                 </div>
+
+                <!-- With / Without sugar toggle (default With) -->
+                <div class="row" x-show="(selectedItems[String(it.id)] || 0) > 0 && (it.category === 'Tea' || it.category === 'Coffee')" style="gap:6px">
+                  <button type="button" class="filter-chip" style="flex:1;min-height:36px;font-size:0.8rem"
+                          :class="(selectedSugar[String(it.id)] || 'with') === 'with' && 'active'"
+                          @click="setSugar(it.id, 'with')">With sugar</button>
+                  <button type="button" class="filter-chip" style="flex:1;min-height:36px;font-size:0.8rem"
+                          :class="selectedSugar[String(it.id)] === 'without' && 'active'"
+                          @click="setSugar(it.id, 'without')">Without sugar</button>
+                </div>
               </div>
             </template>
           </div>
@@ -264,6 +274,30 @@
             <button type="button" class="retro-btn retro-btn-danger retro-btn-sm" @click="repickPayer()">Confirm re-pick</button>
           </div>
         </details>
+      </section>
+
+      <!-- Order summary (stall count: with vs without sugar) -->
+      <section class="retro-card stack-sm" x-show="orderSummary.length > 0" x-cloak aria-live="polite">
+        <h2 class="text-lg font-bold" style="margin:0">Order summary</h2>
+        <div>
+          <template x-for="row in orderSummary" :key="row.item_id">
+            <div class="list-row">
+              <div>
+                <span class="font-bold" x-text="row.name"></span>
+                <span class="text-xs muted" x-show="row.shop_name" x-text="' · ' + row.shop_name"></span>
+              </div>
+              <div class="row" style="gap:6px">
+                <span class="pill" x-text="row.total + ' total'"></span>
+                <template x-if="row.category === 'Tea' || row.category === 'Coffee'">
+                  <span class="row" style="gap:6px">
+                    <span class="pill chip-closed" x-text="row.without_sugar + ' no sugar'"></span>
+                    <span class="pill chip-pending" x-text="row.with_sugar + ' with sugar'"></span>
+                  </span>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
       </section>
 
       <!-- Live orders -->
