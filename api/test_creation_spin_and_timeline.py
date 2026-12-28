@@ -286,3 +286,56 @@ def test_already_paid_member_excluded_even_when_counts_toward_rotation_false(spi
     assert p2_pick["member_id"] != p1_id
 
 
+@pytest.mark.django_db
+def test_deleting_open_or_closed_poll_restores_payer_to_loop(spin_group):
+    g = spin_group["group"]
+    admin = spin_group["admin"]
+    c_admin = APIClient()
+    c_admin.force_authenticate(user=admin.user)
+
+    # 1) Create an OPEN poll (payer is picked immediately and marked paid in current cycle)
+    r = c_admin.post(
+        f"/api/v1/groups/{g.code}/polls/start-now/",
+        {"name": "Mistake poll", "duration": "60", "notify": False, "counts_toward_rotation": True},
+        format="json",
+    )
+    assert r.status_code == 201
+    poll_id = r.json()["poll_id"]
+    payer_id = r.json()["payer_pick"]["member_id"]
+    assert CycleMember.objects.filter(
+        cycle__group=g, cycle__closed_at__isnull=True, member_id=payer_id, paid_poll_id=poll_id
+    ).exists()
+
+    # Delete the OPEN poll -> payer must be restored back into the loop (paid_poll=None)
+    del_res = c_admin.delete(f"/api/v1/polls/{poll_id}/", format="json")
+    assert del_res.status_code == 200
+    assert not CycleMember.objects.filter(
+        cycle__group=g, cycle__closed_at__isnull=True, member_id=payer_id, paid_poll__isnull=False
+    ).exists()
+
+    # 2) Create a poll, vote, CLOSE it, then delete it -> payer must be restored back into the loop
+    r2 = c_admin.post(
+        f"/api/v1/groups/{g.code}/polls/start-now/",
+        {"name": "Closed then deleted", "duration": "60", "notify": False, "counts_toward_rotation": True},
+        format="json",
+    )
+    poll2_id = r2.json()["poll_id"]
+    payer2_id = r2.json()["payer_pick"]["member_id"]
+    c_admin.post(
+        f"/api/v1/groups/{g.code}/polls/{poll2_id}/vote/",
+        {"items": [{"item_id": spin_group["item"].id, "quantity": 1}]},
+        format="json",
+    )
+    c_admin.post(f"/api/v1/groups/{g.code}/polls/{poll2_id}/close/", format="json")
+    assert CycleMember.objects.filter(
+        cycle__group=g, cycle__closed_at__isnull=True, member_id=payer2_id, paid_poll_id=poll2_id
+    ).exists()
+
+    del2 = c_admin.delete(f"/api/v1/polls/{poll2_id}/", format="json")
+    assert del2.status_code == 200
+    assert not CycleMember.objects.filter(
+        cycle__group=g, cycle__closed_at__isnull=True, member_id=payer2_id, paid_poll__isnull=False
+    ).exists()
+
+
+

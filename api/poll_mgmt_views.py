@@ -283,7 +283,9 @@ def delete_poll_api(request, poll_id: int):
             poll.delete_reason = reason
             poll.auto_close_at = None
             poll.save(update_fields=["deleted_at", "deleted_by", "delete_reason", "auto_close_at"])
-            if poll.counts_toward_rotation and poll.status == Poll.Status.CLOSED:
+            # Always rebuild rotation when deleting any poll that counts toward turn order
+            # (both OPEN and CLOSED, since payer is now picked at poll creation)
+            if poll.counts_toward_rotation:
                 rebuild_rotation(group)
             AuditLog.objects.create(
                 group=group,
