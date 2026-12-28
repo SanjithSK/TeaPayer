@@ -157,15 +157,25 @@ def pick_payer_for_poll(
 
         now = timezone.now()
 
-        # If this manual poll does NOT count toward turn order, pick fairly without touching cycles/catch-up/flags
+        # If this manual poll does NOT count toward turn order, don't consume anyone's turn
+        # or touch catch-up/flags — BUT still exclude members who already paid in the current loop!
         if not poll.counts_toward_rotation:
-            chosen = manual_member if manual_member is not None else secrets.choice(candidates)
+            cycle = get_or_create_active_cycle(poll.group, schedule=poll.schedule)
+            unpaid_ids = set(
+                cycle.cycle_members.filter(
+                    member_id__in=[m.id for m in candidates],
+                    paid_poll__isnull=True,
+                    paid_offline=False,
+                ).values_list("member_id", flat=True)
+            )
+            eligible_pool = [m for m in candidates if m.id in unpaid_ids] or candidates
+            chosen = manual_member if manual_member is not None else secrets.choice(eligible_pool)
             kind = PayerPick.Kind.MANUAL if manual_member is not None else PayerPick.Kind.REGULAR
             return PayerPick.objects.create(
                 poll=poll,
                 member=chosen,
                 kind=kind,
-                spinner_data=_build_spinner_data(candidates, chosen),
+                spinner_data=_build_spinner_data(eligible_pool if manual_member is None else candidates, chosen),
                 overridden_by=actor if manual_member is not None else None,
                 reason=reason or "Does not count toward turn order",
             )

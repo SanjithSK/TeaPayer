@@ -256,3 +256,33 @@ def test_anyone_can_add_poll_specific_item_and_others_can_vote_and_bill(spin_gro
     bill = Bill.objects.get(poll=poll)
     assert bill.total_amount == Decimal("67.50")  # (2 + 1) * 22.50
 
+
+@pytest.mark.django_db
+def test_already_paid_member_excluded_even_when_counts_toward_rotation_false(spin_group):
+    g = spin_group["group"]
+    admin = spin_group["admin"]
+    c_admin = APIClient()
+    c_admin.force_authenticate(user=admin.user)
+
+    # First poll counts toward rotation -> picks payer P1 and marks them paid in current loop
+    r1 = c_admin.post(
+        f"/api/v1/groups/{g.code}/polls/start-now/",
+        {"name": "Evening Tea", "duration": "60", "notify": False, "counts_toward_rotation": True},
+        format="json",
+    )
+    assert r1.status_code == 201
+    p1_id = r1.json()["payer_pick"]["member_id"]
+
+    # Second manual poll with counts_toward_rotation=False must STILL exclude P1 from the wheel
+    r2 = c_admin.post(
+        f"/api/v1/groups/{g.code}/polls/start-now/",
+        {"name": "Tea now", "duration": "60", "notify": False, "counts_toward_rotation": False},
+        format="json",
+    )
+    assert r2.status_code == 201
+    p2_pick = r2.json()["payer_pick"]
+    cand_ids = {c["id"] for c in p2_pick["spinner"]["candidates"]}
+    assert p1_id not in cand_ids
+    assert p2_pick["member_id"] != p1_id
+
+
