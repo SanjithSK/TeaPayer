@@ -63,18 +63,22 @@ def get_effective_items_for_poll(poll: Poll) -> list[dict[str, Any]]:
     """
     Return active, non-hidden items visible to `poll.group`,
     filtered by `poll.shop` (if pinned) or all included shops for the group,
-    plus `poll.schedule.allowed_items` if set, with group price overrides applied.
+    plus `poll.schedule.allowed_items` if set, with group price overrides applied,
+    PLUS any poll-specific items added manually during this poll.
     """
+    shop_ids: list[int] = []
+    skip_menu_items = False
     if poll.manual_shop_ids:
         shop_ids = [int(sid) for sid in poll.manual_shop_ids]
     elif poll.shop_id:
         if GroupHiddenShop.objects.filter(group=poll.group, shop_id=poll.shop_id).exists():
-            return []
-        shop_ids = [poll.shop_id]
+            skip_menu_items = True
+        else:
+            shop_ids = [poll.shop_id]
     else:
         shop_ids = get_included_shop_ids_for_group(poll.group)
         if not shop_ids:
-            return []
+            skip_menu_items = True
 
     hidden_item_ids = set(
         GroupHiddenItem.objects.filter(group=poll.group).values_list("item_id", flat=True)
@@ -84,19 +88,43 @@ def get_effective_items_for_poll(poll: Poll) -> list[dict[str, Any]]:
         for gp in GroupItemPrice.objects.filter(group=poll.group)
     }
 
-    qs = Item.objects.visible_to(poll.group).select_related("shop").filter(shop_id__in=shop_ids, active=True)
-    if hidden_item_ids:
-        qs = qs.exclude(id__in=hidden_item_ids)
-
-    if poll.manual_item_ids:
-        qs = qs.filter(id__in=[int(iid) for iid in poll.manual_item_ids])
-    elif poll.schedule_id and poll.schedule.allowed_items.exists():
-        allowed_ids = list(poll.schedule.allowed_items.values_list("id", flat=True))
-        qs = qs.filter(id__in=allowed_ids)
-
     out = []
-    for item in qs.order_by("shop__name", "name", "id"):
-        eff_price = price_overrides.get(item.id, item.price)
+    if not skip_menu_items:
+        qs = Item.objects.visible_to(poll.group).select_related("shop").filter(shop_id__in=shop_ids, active=True)
+        if hidden_item_ids:
+            qs = qs.exclude(id__in=hidden_item_ids)
+
+        if poll.manual_item_ids:
+            qs = qs.filter(id__in=[int(iid) for iid in poll.manual_item_ids])
+        elif poll.schedule_id and poll.schedule.allowed_items.exists():
+            allowed_ids = list(poll.schedule.allowed_items.values_list("id", flat=True))
+            qs = qs.filter(id__in=allowed_ids)
+
+        for item in qs.order_by("shop__name", "name", "id"):
+            eff_price = price_overrides.get(item.id, item.price)
+            out.append(
+                {
+                    "id": item.id,
+                    "name": item.name,
+                    "shop_name": item.shop.name,
+                    "category": item.get_category_display(),
+                    "category_code": item.category,
+                    "has_sugar_option": item.category in BEVERAGE_CATEGORIES,
+                    "price": str(eff_price),
+                    "common_price": str(item.price),
+                    "is_overridden": item.id in price_overrides,
+                    "is_common": item.group_id is None,
+                    "is_poll_specific": False,
+                }
+            )
+
+    # Always append poll-specific items added manually by any member during this poll
+    extra_qs = (
+        Item.objects.filter(poll=poll, active=True, is_deleted=False)
+        .select_related("shop")
+        .order_by("id")
+    )
+    for item in extra_qs:
         out.append(
             {
                 "id": item.id,
@@ -105,10 +133,11 @@ def get_effective_items_for_poll(poll: Poll) -> list[dict[str, Any]]:
                 "category": item.get_category_display(),
                 "category_code": item.category,
                 "has_sugar_option": item.category in BEVERAGE_CATEGORIES,
-                "price": str(eff_price),
+                "price": str(item.price),
                 "common_price": str(item.price),
-                "is_overridden": item.id in price_overrides,
-                "is_common": item.group_id is None,
+                "is_overridden": False,
+                "is_common": False,
+                "is_poll_specific": True,
             }
         )
     return out
@@ -546,12 +575,24 @@ def build_poll_state(poll: Poll) -> dict[str, Any]:
 
 
 def make_upi_link_and_qr(upi_id: str, payee_name: str, amount: Decimal, note: str) -> tuple[str, str]:
-    if not upi_id:
+    import re
+    clean_upi = (upi_id or "").strip().lower()
+    if not clean_upi or "@" not in clean_upi:
         return "", ""
-    upi_url = (
-        f"upi://pay?pa={quote(upi_id)}&pn={quote(payee_name)}"
-        f"&am={amount:.2f}&cu=INR&tn={quote(note)}"
-    )
+    # NPCI UPI Linking Spec: keep '@' unescaped in `pa`, ASCII-clean `pn`/`tn` <= 50 chars
+    clean_name = re.sub(r"[^A-Za-z0-9 .\-]", "", (payee_name or "").strip())[:50] or "ChaiRound Payer"
+    clean_note = re.sub(r"[^A-Za-z0-9 .\-]", "", (note or "").strip())[:50] or "ChaiRound"
+    params = [
+        f"pa={quote(clean_upi, safe='@._-')}",
+        f"pn={quote(clean_name, safe='')}",
+    ]
+    amt = Decimal(str(amount)) if amount is not None else Decimal("0.00")
+    if amt > 0:
+        params.append(f"am={amt:.2f}")
+    params.append("cu=INR")
+    params.append(f"tn={quote(clean_note, safe='')}")
+    upi_url = "upi://pay?" + "&".join(params)
+
     svg_str = ""
     try:
         qr = segno.make(upi_url, error="m")

@@ -15,11 +15,11 @@ from .models import LoginCode, UserProfile
 
 User = get_user_model()
 
-UPI_RE = re.compile(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$")
+UPI_RE = re.compile(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z0-9]{2,64}$")
 
 
 def validate_upi_id(raw_upi: str) -> str:
-    upi = (raw_upi or "").strip()
+    upi = (raw_upi or "").strip().lower()
     if not upi:
         return ""
     if not UPI_RE.match(upi):

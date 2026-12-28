@@ -320,7 +320,7 @@ def test_upi_qr_generation_and_non_payer_today_view(trio_env):
     from tea.poll_service import close_poll_and_finalize, make_upi_link_and_qr
 
     upi_url, qr_svg = make_upi_link_and_qr("ramesh@upi", "Ramesh", Decimal("25.00"), "ChaiRound test")
-    assert upi_url.startswith("upi://pay?pa=ramesh%40upi")
+    assert upi_url.startswith("upi://pay?pa=ramesh@upi")
     assert "<svg" in qr_svg
 
     g = trio_env["group"]

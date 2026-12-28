@@ -181,6 +181,8 @@ SOCIALACCOUNT_EMAIL_AUTHENTICATION = True
 SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = True
 
 GOOGLE_CLIENT_ID = config("GOOGLE_CLIENT_ID", default="").strip()
+GOOGLE_ANDROID_CLIENT_ID = config("GOOGLE_ANDROID_CLIENT_ID", default="").strip()
+GOOGLE_IOS_CLIENT_ID = config("GOOGLE_IOS_CLIENT_ID", default="").strip()
 GOOGLE_CLIENT_SECRET = config("GOOGLE_CLIENT_SECRET", default="").strip()
 
 SOCIALACCOUNT_PROVIDERS = {
@@ -265,6 +267,7 @@ GEOIP2_PATH = config("GEOIP2_PATH", default="").strip()
 # DRF & OpenAPI
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
@@ -279,6 +282,15 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
     "EXCEPTION_HANDLER": "api.exceptions.chairound_exception_handler",
+}
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=60),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=21),  # matches 3-week OTP login persistence
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": False,
+    "UPDATE_LAST_LOGIN": True,
+    "AUTH_HEADER_TYPES": ("Bearer",),
 }
 
 SPECTACULAR_SETTINGS = {

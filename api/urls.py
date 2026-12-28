@@ -1,4 +1,5 @@
 from django.urls import path
+from rest_framework_simplejwt.views import TokenRefreshView
 from . import auth_views, poll_mgmt_views, split_views, superadmin_views, tea_views, timeline_views
 
 urlpatterns = [
@@ -8,6 +9,7 @@ urlpatterns = [
     path("auth/google/", auth_views.google_login_view, name="api_google_login"),
     path("auth/email-code/request/", auth_views.email_code_request_view, name="api_otp_request"),
     path("auth/email-code/verify/", auth_views.email_code_verify_view, name="api_otp_verify"),
+    path("auth/token/refresh/", TokenRefreshView.as_view(), name="api_token_refresh"),
     path("auth/logout/", auth_views.logout_view, name="api_logout"),
     path("auth/profile/", auth_views.profile_api_view, name="api_profile"),
     path("me/avatar/", split_views.me_avatar_api, name="api_me_avatar"),
@@ -40,6 +42,7 @@ urlpatterns = [
     path("polls/<int:poll_id>/", poll_mgmt_views.delete_poll_api, name="api_poll_delete"),
     path("polls/<int:poll_id>/restore/", poll_mgmt_views.restore_poll_api, name="api_poll_restore"),
     path("groups/<str:code>/polls/<int:poll_id>/vote/", tea_views.cast_vote_api, name="api_cast_vote"),
+    path("groups/<str:code>/polls/<int:poll_id>/items/", tea_views.poll_add_item_api, name="api_poll_add_item"),
     path("groups/<str:code>/polls/<int:poll_id>/custom-items/", tea_views.poll_custom_item_create_api, name="api_poll_custom_item_create"),
     path("groups/<str:code>/polls/<int:poll_id>/custom-items/<int:item_id>/", tea_views.poll_custom_item_detail_api, name="api_poll_custom_item_detail"),
     path("groups/<str:code>/polls/<int:poll_id>/close/", tea_views.poll_close_api, name="api_poll_close"),

@@ -9,6 +9,7 @@ from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.services import (
     anonymize_and_delete_account,
@@ -36,6 +37,26 @@ class UserSessionSerializer(serializers.Serializer):
     email_bill_reminder = serializers.BooleanField()
 
 
+def _issue_jwt_tokens(user) -> dict:
+    refresh = RefreshToken.for_user(user)
+    return {
+        "access": str(refresh.access_token),
+        "refresh": str(refresh),
+    }
+
+
+def _allowed_google_client_ids() -> list[str]:
+    return [
+        cid
+        for cid in (
+            getattr(settings, "GOOGLE_CLIENT_ID", ""),
+            getattr(settings, "GOOGLE_ANDROID_CLIENT_ID", ""),
+            getattr(settings, "GOOGLE_IOS_CLIENT_ID", ""),
+        )
+        if cid
+    ]
+
+
 def _serialize_user(user) -> dict:
     profile = get_or_create_profile(user)
     return {
@@ -50,6 +71,7 @@ def _serialize_user(user) -> dict:
         "email_poll_reminder": profile.email_poll_reminder,
         "email_payer_picked": profile.email_payer_picked,
         "email_bill_reminder": profile.email_bill_reminder,
+        **profile.get_avatar_payload(),
     }
 
 
@@ -81,7 +103,8 @@ def google_login_view(request):
     credential = (request.data.get("credential") or "").strip()
     if not credential:
         return Response({"code": "validation_error", "detail": "Missing Google credential.", "fields": {"credential": ["Required."]}}, status=400)
-    if not settings.GOOGLE_CLIENT_ID:
+    allowed_ids = _allowed_google_client_ids()
+    if not allowed_ids:
         return Response({"code": "not_configured", "detail": "Google sign-in is not configured.", "fields": {}}, status=400)
 
     try:
@@ -89,8 +112,11 @@ def google_login_view(request):
         from google.oauth2 import id_token
 
         idinfo = id_token.verify_oauth2_token(
-            credential, google_requests.Request(), settings.GOOGLE_CLIENT_ID
+            credential, google_requests.Request(), None
         )
+        aud = idinfo.get("aud", "")
+        if aud not in allowed_ids:
+            return Response({"code": "invalid_token", "detail": "Google token audience mismatch.", "fields": {}}, status=400)
         if not idinfo.get("email_verified") or not idinfo.get("email"):
             return Response({"code": "unverified_email", "detail": "Google email is not verified.", "fields": {}}, status=400)
         email = idinfo["email"].lower().strip()
@@ -104,7 +130,8 @@ def google_login_view(request):
         profile.save()
         user.backend = "django.contrib.auth.backends.ModelBackend"
         login(request, user)
-        return Response({"user": _serialize_user(user)})
+        request.session.set_expiry(60 * 60 * 24 * 21)
+        return Response({"user": _serialize_user(user), "tokens": _issue_jwt_tokens(user)})
     except Exception:
         return Response({"code": "invalid_token", "detail": "Invalid Google token.", "fields": {}}, status=400)
 
@@ -142,7 +169,7 @@ def email_code_verify_view(request):
     login(request, user)
     # Keep OTP email sessions signed in for 3 weeks unless user logs out manually
     request.session.set_expiry(60 * 60 * 24 * 21)
-    return Response({"user": _serialize_user(user)})
+    return Response({"user": _serialize_user(user), "tokens": _issue_jwt_tokens(user)})
 
 
 @api_view(["POST"])

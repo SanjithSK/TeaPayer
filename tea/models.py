@@ -138,7 +138,11 @@ class Shop(models.Model):
 
 class ItemManager(models.Manager):
     def visible_to(self, group: Group, include_inactive: bool = False):
-        qs = self.filter(Q(group__isnull=True) | Q(group=group), is_deleted=False)
+        qs = self.filter(
+            Q(group__isnull=True) | Q(group=group),
+            poll__isnull=True,
+            is_deleted=False,
+        )
         if not include_inactive:
             qs = qs.filter(active=True)
         return qs
@@ -155,6 +159,16 @@ class Item(models.Model):
     shop = models.ForeignKey(Shop, on_delete=models.CASCADE, related_name="items")
     group = models.ForeignKey(
         Group, on_delete=models.CASCADE, null=True, blank=True, related_name="items"
+    )
+    poll = models.ForeignKey(
+        "Poll", on_delete=models.CASCADE, null=True, blank=True, related_name="poll_items"
+    )
+    added_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="added_poll_items",
     )
     name = models.CharField(max_length=80)
     category = models.CharField(max_length=20, choices=Category.choices, default=Category.TEA)

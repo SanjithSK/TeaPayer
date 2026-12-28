@@ -194,3 +194,65 @@ def test_scheduled_poll_picks_payer_on_creation(spin_group):
     assert created is True
     assert poll is not None
     assert PayerPick.objects.filter(poll=poll).exists()
+
+
+@pytest.mark.django_db
+def test_anyone_can_add_poll_specific_item_and_others_can_vote_and_bill(spin_group):
+    g = spin_group["group"]
+    m2, m3 = spin_group["m2"], spin_group["m3"]
+    c_m2, c_m3 = APIClient(), APIClient()
+    c_m2.force_authenticate(user=m2.user)
+    c_m3.force_authenticate(user=m3.user)
+
+    poll = Poll.objects.create(
+        group=g,
+        title="Snack poll",
+        date=timezone.localdate(),
+        status=Poll.Status.OPEN,
+        opens_at=timezone.now(),
+        closes_at=timezone.now() + timedelta(minutes=30),
+    )
+    PayerPick.objects.create(poll=poll, member=m2, kind=PayerPick.Kind.REGULAR)
+
+    # Regular member m3 adds a poll-specific item with rate Rs.22.50
+    add_res = c_m3.post(
+        f"/api/v1/groups/{g.code}/polls/{poll.id}/items/",
+        {"name": "Egg Puff", "price": "22.50", "category": "snacks"},
+        format="json",
+    )
+    assert add_res.status_code == 201
+    new_item_id = add_res.json()["item"]["id"]
+    assert add_res.json()["item"]["is_poll_specific"] is True
+
+    # Must NOT leak into the main group menu (Item.objects.visible_to)
+    assert not Item.objects.visible_to(g).filter(id=new_item_id).exists()
+
+    # Another member (m2) CAN see it in this poll and vote for it
+    vote_res = c_m2.post(
+        f"/api/v1/groups/{g.code}/polls/{poll.id}/vote/",
+        {"items": [{"item_id": new_item_id, "quantity": 2}]},
+        format="json",
+    )
+    assert vote_res.status_code == 200
+    assert any(it["id"] == new_item_id and it["is_poll_specific"] for it in vote_res.json()["poll_state"]["items"])
+
+    # m3 votes for 1 Egg Puff too
+    c_m3.post(
+        f"/api/v1/groups/{g.code}/polls/{poll.id}/vote/",
+        {"items": [{"item_id": new_item_id, "quantity": 1}]},
+        format="json",
+    )
+
+    # Non-admin, non-payer member (m3) CANNOT close the poll
+    forbid_close = c_m3.post(f"/api/v1/groups/{g.code}/polls/{poll.id}/close/", format="json")
+    assert forbid_close.status_code == 403
+
+    # Non-admin PAYER (m2) CAN close the poll and bill includes exact rate!
+    ok_close = c_m2.post(f"/api/v1/groups/{g.code}/polls/{poll.id}/close/", format="json")
+    assert ok_close.status_code == 200
+    poll.refresh_from_db()
+    assert poll.status == Poll.Status.CLOSED
+    from tea.models import Bill
+    bill = Bill.objects.get(poll=poll)
+    assert bill.total_amount == Decimal("67.50")  # (2 + 1) * 22.50
+

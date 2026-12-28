@@ -29,6 +29,9 @@ document.addEventListener('alpine:init', () => {
       deleteTarget: null,
       deleteBusy: false,
       deleteForm: { reason: '', notify: false, confirmText: '', requiresTyped: false },
+      addItemTarget: null,
+      addItemBusy: false,
+      addItemForm: { name: '', price: '', category: 'snacks' },
       copiedSummaryId: null,
       duesOpen: false,
       spinner: null,
@@ -373,6 +376,34 @@ document.addEventListener('alpine:init', () => {
           }, 2000);
         } catch {
           pushToast('Could not copy summary', 'error');
+        }
+      },
+
+      openAddItemModal(poll) {
+        this.addItemTarget = poll;
+        this.addItemForm = { name: '', price: '', category: 'snacks' };
+      },
+
+      async submitAddPollItem() {
+        const poll = this.addItemTarget;
+        if (!poll) return;
+        this.addItemBusy = true;
+        try {
+          await apiFetch(`/api/v1/groups/${this.code}/polls/${poll.id}/items/`, {
+            method: 'POST',
+            body: JSON.stringify({
+              name: this.addItemForm.name,
+              price: this.addItemForm.price,
+              category: this.addItemForm.category,
+            }),
+          });
+          this.addItemTarget = null;
+          pushToast('Item added to this poll!', 'success');
+          await this.refreshLatest(false);
+        } catch (e) {
+          pushToast(e instanceof ApiError ? e.message : 'Could not add item', 'error');
+        } finally {
+          this.addItemBusy = false;
         }
       },
 

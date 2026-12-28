@@ -785,11 +785,94 @@ def poll_open_api(request, code: str):
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated, IsGroupAdmin])
+@permission_classes([IsAuthenticated, IsGroupMember])
+def poll_add_item_api(request, code: str, poll_id: int):
+    """Any group member can add a poll-specific item (name + rate) that everyone can vote on."""
+    group = request.tea_group
+    poll = get_object_or_404(Poll, id=poll_id, group=group, deleted_at__isnull=True)
+    if poll.status != Poll.Status.OPEN:
+        return Response(
+            {"code": "poll_closed", "detail": "This poll is already closed.", "fields": {}},
+            status=400,
+        )
+
+    name = sanitize_text(request.data.get("name", ""), max_length=80)
+    if not name:
+        return Response(
+            {"code": "validation_error", "detail": "Enter an item name.", "fields": {"name": ["Required."]}},
+            status=400,
+        )
+
+    raw_price = request.data.get("price")
+    try:
+        price = Decimal(str(raw_price).strip())
+    except (InvalidOperation, TypeError, ValueError, AttributeError):
+        return Response(
+            {"code": "validation_error", "detail": "Enter a valid rate (Rs.).", "fields": {"price": ["Invalid rate."]}},
+            status=400,
+        )
+    if price <= 0 or price > Decimal("10000") or price.as_tuple().exponent < -2:
+        return Response(
+            {"code": "validation_error", "detail": "Rate must be between Rs.0.01 and Rs.10000.", "fields": {"price": ["Invalid rate."]}},
+            status=400,
+        )
+    price = price.quantize(Decimal("0.01"))
+
+    raw_cat = str(request.data.get("category", Item.Category.SNACKS)).strip().lower()
+    valid_cats = {c for c, _ in Item.Category.choices}
+    category = raw_cat if raw_cat in valid_cats else Item.Category.SNACKS
+
+    # Attach to poll's shop, or first included/group shop (never leaks into menu because poll=<poll>)
+    shop = poll.shop if (poll.shop_id and poll.shop.group_id == group.id) else None
+    if not shop:
+        shop = Shop.objects.filter(group=group, active=True, is_deleted=False).first()
+    if not shop:
+        shop, _ = Shop.objects.get_or_create(
+            group=group,
+            name="This poll items",
+            defaults={"note": "One-time poll items", "active": False},
+        )
+
+    item = Item.objects.create(
+        shop=shop,
+        group=group,
+        poll=poll,
+        added_by=request.user,
+        name=name,
+        category=category,
+        price=price,
+        active=True,
+    )
+    _broadcast_poll(poll)
+    return Response(
+        {
+            "item": {
+                "id": item.id,
+                "name": item.name,
+                "category_code": item.category,
+                "has_sugar_option": item.category in BEVERAGE_CATEGORIES,
+                "price": str(item.price),
+                "is_poll_specific": True,
+            },
+            "poll_state": build_poll_state(poll),
+        },
+        status=201,
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsGroupMember])
 @idempotent_endpoint()
 def poll_close_api(request, code: str, poll_id: int):
     group = request.tea_group
+    membership = request.tea_membership
     poll = get_object_or_404(Poll, id=poll_id, group=group)
+    is_payer = PayerPick.objects.filter(poll=poll, member=membership).exists()
+    if not membership.is_owner and not is_payer:
+        return Response(
+            {"code": "forbidden", "detail": "Only the group admin or today's payer can close this poll.", "fields": {}},
+            status=403,
+        )
     had_pick = PayerPick.objects.filter(poll=poll).exists()
     pick, _ = close_poll_and_finalize(poll)
     if pick and not had_pick:

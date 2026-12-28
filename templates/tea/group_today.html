@@ -181,7 +181,10 @@
                   <template x-for="it in p.items" :key="it.id">
                     <div class="wa-item-chip" :class="getQty(p, it.id) > 0 && 'selected'" @click="toggleItem(p, it)">
                       <div class="row-between" style="width:100%;gap:4px">
-                        <span class="font-bold text-sm" x-text="(getQty(p, it.id) > 0 ? '✓ ' : '') + it.name"></span>
+                        <span class="font-bold text-sm">
+                          <span x-text="(getQty(p, it.id) > 0 ? '✓ ' : '') + it.name"></span>
+                          <span x-show="it.is_poll_specific" class="text-xs muted" style="font-weight:500"> · this poll</span>
+                        </span>
                         <span class="text-xs font-bold" style="color:var(--chai)" x-text="'Rs.' + formatAmt(it.price)"></span>
                       </div>
                       <div class="row-between" x-show="getQty(p, it.id) > 0" @click.stop style="margin-top:4px">
@@ -223,17 +226,24 @@
                   No menu items added yet. <a :href="'/groups/' + code + '/menu/'" class="underline font-bold" x-show="isAdmin">Add items →</a>
                 </div>
 
-                <!-- Not today (hidden for the selected payer!) & Admin quick close -->
+                <!-- Not today (hidden for the selected payer!), Add item (everyone), and Admin/Payer close -->
                 <div class="row-between" style="gap:6px;flex-wrap:wrap">
-                  <button type="button" class="retro-btn retro-btn-sm"
-                          style="min-height:36px;padding:4px 12px;font-size:0.82rem"
-                          x-show="!p.payer?.is_me"
-                          :class="p.my_vote?.is_skip && 'retro-btn-teal'"
-                          @click="markNotToday(p)"
-                          x-text="p.my_vote?.is_skip ? '✓ Not today' : 'Not today'"></button>
-                  <div class="row" style="gap:6px" x-show="isAdmin">
-                    <button type="button" class="retro-btn retro-btn-sm" style="min-height:36px;padding:4px 10px;font-size:0.8rem" @click="extendPoll(p)">+15m</button>
-                    <button type="button" class="retro-btn retro-btn-primary retro-btn-sm" style="min-height:36px;padding:4px 12px;font-size:0.8rem" @click="closePoll(p)">Close & bill</button>
+                  <div class="row" style="gap:6px;flex-wrap:wrap">
+                    <button type="button" class="retro-btn retro-btn-sm"
+                            style="min-height:36px;padding:4px 12px;font-size:0.82rem"
+                            x-show="!p.payer?.is_me"
+                            :class="p.my_vote?.is_skip && 'retro-btn-teal'"
+                            @click="markNotToday(p)"
+                            x-text="p.my_vote?.is_skip ? '✓ Not today' : 'Not today'"></button>
+                    <button type="button" class="retro-btn retro-btn-sm"
+                            style="min-height:36px;padding:4px 12px;font-size:0.82rem"
+                            @click="openAddItemModal(p)">+ Add item</button>
+                  </div>
+                  <div class="row" style="gap:6px">
+                    <button type="button" class="retro-btn retro-btn-sm" style="min-height:36px;padding:4px 10px;font-size:0.8rem"
+                            x-show="isAdmin" @click="extendPoll(p)">+15m</button>
+                    <button type="button" class="retro-btn retro-btn-primary retro-btn-sm" style="min-height:36px;padding:4px 12px;font-size:0.8rem"
+                            x-show="isAdmin || p.payer?.is_me" @click="closePoll(p)">Close & bill</button>
                   </div>
                 </div>
               </div>
@@ -393,6 +403,41 @@
       </div>
     </div>
   </div>
+  <!-- Add Poll-Specific Item Modal (available to everyone in the group) -->
+  <div class="modal-backdrop" x-show="addItemTarget" x-cloak @click.self="addItemTarget = null" @keydown.escape.window="addItemTarget = null" role="dialog" aria-modal="true">
+    <form class="retro-card modal-panel stack" x-show="addItemTarget" @submit.prevent="submitAddPollItem()">
+      <div class="row-between">
+        <h3 class="text-xl font-bold" style="margin:0">Add item to this poll</h3>
+        <button type="button" class="wa-icon-btn" @click="addItemTarget = null" aria-label="Close">✕</button>
+      </div>
+      <p class="text-xs muted" style="margin:0">This item is only for this poll (won't be added to the main menu). Everyone in the group can vote for it.</p>
+      <div class="stack-sm">
+        <label class="text-xs font-bold" for="poll-item-name">Item name</label>
+        <input id="poll-item-name" x-model="addItemForm.name" required maxlength="80" class="retro-input" placeholder="e.g. Egg Puff, Banana Fry, Boost" />
+      </div>
+      <div class="row" style="gap:10px">
+        <div class="stack-sm" style="flex:1">
+          <label class="text-xs font-bold" for="poll-item-price">Rate (Rs.)</label>
+          <input id="poll-item-price" x-model="addItemForm.price" type="number" step="0.5" min="0.5" max="10000" required class="retro-input" placeholder="e.g. 20" />
+        </div>
+        <div class="stack-sm" style="flex:1">
+          <label class="text-xs font-bold" for="poll-item-cat">Category</label>
+          <select id="poll-item-cat" x-model="addItemForm.category" class="retro-input">
+            <option value="snacks">Snacks</option>
+            <option value="tea">Tea</option>
+            <option value="coffee">Coffee</option>
+            <option value="beverage">Beverage</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+      </div>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="retro-btn retro-btn-sm" @click="addItemTarget = null">Cancel</button>
+        <button type="submit" class="retro-btn retro-btn-primary retro-btn-sm" :disabled="addItemBusy" x-text="addItemBusy ? 'Adding...' : 'Add to poll'"></button>
+      </div>
+    </form>
+  </div>
+
   <!-- Admin Delete Poll Modal -->
   <div class="modal-backdrop" x-show="deleteTarget" x-cloak @click.self="deleteTarget = null" @keydown.escape.window="deleteTarget = null" role="dialog" aria-modal="true">
     <div class="retro-card modal-panel stack" x-show="deleteTarget">
@@ -423,5 +468,5 @@
 {% endblock %}
 
 {% block page_scripts %}
-<script type="module" src="{% static 'js/pages/group_chat.js' %}?v=20261227-4"></script>
+<script type="module" src="{% static 'js/pages/group_chat.js' %}?v=20261229-1"></script>
 {% endblock %}

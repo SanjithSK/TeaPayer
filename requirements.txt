@@ -2,6 +2,7 @@ Django>=5.1,<5.2
 channels[daphne]>=4.2,<5.0
 channels-redis>=4.2,<5.0
 djangorestframework>=3.15
+djangorestframework-simplejwt>=5.3
 drf-spectacular>=0.27
 django-filter>=24.0
 psycopg2-binary>=2.9

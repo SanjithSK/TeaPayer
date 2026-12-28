@@ -1,6 +1,8 @@
 import json
+from urllib.parse import parse_qs
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
+from django.contrib.auth import get_user_model
 
 from .models import Group, Membership, Poll
 from .poll_service import build_poll_state
@@ -11,6 +13,13 @@ class GroupPollConsumer(AsyncWebsocketConsumer):
         self.group_code = self.scope["url_route"]["kwargs"]["code"].upper()
         self.ws_group_name = f"tea_group_{self.group_code}"
         user = self.scope.get("user")
+
+        # Support mobile JWT auth via ?token=<access_jwt> alongside web session cookie
+        if not user or not user.is_authenticated:
+            qs = parse_qs((self.scope.get("query_string") or b"").decode("utf-8"))
+            token = (qs.get("token") or [""])[0].strip()
+            if token:
+                user = await self._get_user_from_jwt(token)
 
         if not user or not user.is_authenticated:
             await self.close(code=4001)
@@ -68,6 +77,18 @@ class GroupPollConsumer(AsyncWebsocketConsumer):
 
     async def poll_update(self, event):
         await self.send(text_data=json.dumps(event))
+
+    @database_sync_to_async
+    def _get_user_from_jwt(self, raw_token: str):
+        try:
+            from rest_framework_simplejwt.tokens import AccessToken
+            validated = AccessToken(raw_token)
+            user_id = validated.get("user_id")
+            if not user_id:
+                return None
+            return get_user_model().objects.filter(pk=user_id, is_active=True).first()
+        except Exception:
+            return None
 
     @database_sync_to_async
     def _check_membership(self, user_id: int) -> bool:
