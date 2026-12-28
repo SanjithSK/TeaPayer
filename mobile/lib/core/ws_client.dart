@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'config.dart';
 
@@ -13,6 +14,7 @@ class GroupWebSocketClient {
   StreamSubscription? _sub;
   Timer? _pingTimer;
   Timer? _retryTimer;
+  Timer? _offlineBannerTimer;
   bool _disposed = false;
   int _retryMs = 1000;
 
@@ -28,6 +30,22 @@ class GroupWebSocketClient {
     _open();
   }
 
+  void _scheduleOfflineBanner() {
+    if (_disposed || _offlineBannerTimer != null) return;
+    // Wait 3s before flashing the red banner so quick reconnects stay quiet
+    _offlineBannerTimer = Timer(const Duration(seconds: 3), () {
+      _offlineBannerTimer = null;
+      if (!_disposed && _channel == null) {
+        onStatus?.call(false);
+      }
+    });
+  }
+
+  void _clearOfflineBanner() {
+    _offlineBannerTimer?.cancel();
+    _offlineBannerTimer = null;
+  }
+
   Future<void> _open() async {
     _cleanupSocket();
     final token = (await getToken()) ?? '';
@@ -35,12 +53,17 @@ class GroupWebSocketClient {
 
     try {
       final url = AppConfig.wsGroupUrl(groupCode, token);
-      final channel = WebSocketChannel.connect(Uri.parse(url));
+      final channel = IOWebSocketChannel.connect(
+        Uri.parse(url),
+        headers: {'Origin': AppConfig.normalizedBaseUrl},
+        pingInterval: const Duration(seconds: 25),
+      );
       _channel = channel;
 
       _sub = channel.stream.listen(
         (raw) {
           _retryMs = 1000;
+          _clearOfflineBanner();
           onStatus?.call(true);
           try {
             final map = jsonDecode(raw.toString());
@@ -55,6 +78,7 @@ class GroupWebSocketClient {
         cancelOnError: true,
       );
 
+      _clearOfflineBanner();
       onStatus?.call(true);
       _pingTimer = Timer.periodic(const Duration(seconds: 25), (_) {
         try {
@@ -69,7 +93,7 @@ class GroupWebSocketClient {
   void _scheduleReconnect() {
     if (_disposed) return;
     _cleanupSocket();
-    onStatus?.call(false);
+    _scheduleOfflineBanner();
     _retryTimer?.cancel();
     _retryTimer = Timer(Duration(milliseconds: _retryMs), () {
       _retryMs = (_retryMs * 2).clamp(1000, 10000);
@@ -88,6 +112,7 @@ class GroupWebSocketClient {
 
   void dispose() {
     _disposed = true;
+    _clearOfflineBanner();
     _retryTimer?.cancel();
     _cleanupSocket();
   }

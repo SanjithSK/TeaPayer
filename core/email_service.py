@@ -141,19 +141,7 @@ def send_email_task(
         logger.warning("Daily email cap reached; skipping email to %s", to_email)
         return False
     try:
-        html_body = None
-        try:
-            html_body = render_email_html(
-                subject=subject,
-                body=body,
-                email_type=email_type,
-                otp_code=otp_code,
-                cta_url=cta_url,
-                cta_label=cta_label,
-            )
-        except Exception as render_exc:
-            logger.warning("HTML email render failed, sending plain text: %s", render_exc)
-
+        # Plain text delivers reliably to Inbox (HTML templates from free @gmail.com SMTP trigger Spam)
         from_email = settings.DEFAULT_FROM_EMAIL
         reply_to = [settings.EMAIL_HOST_USER] if getattr(settings, "EMAIL_HOST_USER", "") else None
         msg = EmailMultiAlternatives(
@@ -163,8 +151,6 @@ def send_email_task(
             to=[to_email],
             reply_to=reply_to,
         )
-        if html_body:
-            msg.attach_alternative(html_body, "text/html")
         msg.send(fail_silently=False)
         increment_email_counter()
         try:
